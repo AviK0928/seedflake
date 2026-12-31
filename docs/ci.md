@@ -73,6 +73,8 @@ measurements on a machine with 2 processors:
 | 4 | 12 s | 17 s |
 | 8 | 8 s | 19 s |
 
+- **For a suite that takes a second or two, stay with 1 or 2.** Each worker has a start-up
+  cost, and [more of them can be slower](../README.md#speed), above all on macOS.
 - **Start with 2**, the default. Try 4, and keep it if "Time taken" in the report drops.
 - **Use 1 if the tests share something outside the project**, such as a fixed port or a
   database in `services:`. Two runs would fight over it and look flaky.
