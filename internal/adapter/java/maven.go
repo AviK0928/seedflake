@@ -3,10 +3,13 @@ package java
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/AviK0928/seedflake/internal/adapter"
@@ -15,8 +18,27 @@ import (
 // maxText is the most output kept for explaining why a run is broken.
 const maxText = 32 << 10
 
+// prepareMaven removes the reports of the last run. If they stayed, a run that
+// crashed would look like the one before it.
+func prepareMaven(run adapter.RunSpec) error {
+	reports, err := findReports(run.Workspace)
+	if err != nil {
+		return fmt.Errorf("find old test reports: %w", err)
+	}
+	for _, r := range reports {
+		if err := os.Remove(r.path); err != nil {
+			return fmt.Errorf("remove old test report: %w", err)
+		}
+	}
+	return nil
+}
+
 // mavenCommand returns the command that runs the tests with Maven.
-func mavenCommand(run adapter.RunSpec, properties []string) adapter.Command {
+func mavenCommand(run adapter.RunSpec) (adapter.Command, error) {
+	properties, err := junitProperties(run)
+	if err != nil {
+		return adapter.Command{}, err
+	}
 	args := []string{
 		"--batch-mode",
 		"-Dstyle.color=never", // we read this output
@@ -36,8 +58,8 @@ func mavenCommand(run adapter.RunSpec, properties []string) adapter.Command {
 		// The build cache extension would skip tests that passed before.
 		"-Dmaven.build.cache.enabled=false",
 	}
-	for _, property := range properties {
-		args = append(args, "-D"+property)
+	for _, name := range slices.Sorted(maps.Keys(properties)) {
+		args = append(args, "-D"+name+"="+properties[name])
 	}
 	goals := strings.Fields(run.Target)
 	if len(goals) == 0 {
@@ -48,9 +70,48 @@ func mavenCommand(run adapter.RunSpec, properties []string) adapter.Command {
 	if isFile(filepath.Join(run.Workspace, "mvnw")) {
 		// Through sh, because Git repositories often lack the permission to run
 		// the file itself.
-		return adapter.Command{Path: "sh", Args: append([]string{"./mvnw"}, args...), Dir: run.Workspace}
+		return adapter.Command{Path: "sh", Args: append([]string{"./mvnw"}, args...), Dir: run.Workspace}, nil
 	}
-	return adapter.Command{Path: "mvn", Args: args, Dir: run.Workspace}
+	return adapter.Command{Path: "mvn", Args: args, Dir: run.Workspace}, nil
+}
+
+// parseMaven reads the reports of one run.
+func parseMaven(run adapter.RunSpec, out adapter.ProcResult) (*results, error) {
+	collected := newResults(testLimit(run.Timeout))
+	console, err := readConsole(out.StdoutPath)
+	if err != nil {
+		return collected, fmt.Errorf("read Maven output: %w", err)
+	}
+	if reason := console.brokenReason(out); reason != "" {
+		return brokenRun(reason, console.errors.String()), nil
+	}
+
+	files, err := findReports(run.Workspace)
+	if err != nil {
+		return collected, fmt.Errorf("find test reports: %w", err)
+	}
+	for _, file := range files {
+		suite, err := readSuite(file.path)
+		if err != nil && out.TimedOut {
+			continue // half written when the run was killed
+		}
+		if err != nil {
+			return collected, fmt.Errorf("read test report %s: %w", filepath.Base(file.path), err)
+		}
+		collected.addSuite(file.module, suite)
+	}
+	if err := collected.addUnfinished(run.Workspace, console.started, out.TimedOut); err != nil {
+		return collected, fmt.Errorf("find unfinished classes: %w", err)
+	}
+
+	switch {
+	case len(collected.tests) > 0:
+		return collected, nil
+	case out.TimedOut:
+		return brokenRun("the time limit was reached before the first test class started", console.text()), nil
+	default:
+		return brokenRun("Maven found no tests to run", console.text()), nil
+	}
 }
 
 // console is what we need from Maven's output.

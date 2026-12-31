@@ -11,7 +11,7 @@ results test by test. For each flaky test you get:
 - the failure messages, grouped
 - the exact command that repeats a failing run
 
-> **Status:** works for Go, Python (pytest) and Java (Maven) projects. Gradle is next.
+> **Status:** works for Go, Python (pytest) and Java (Maven and Gradle) projects.
 
 ## Install
 
@@ -48,7 +48,8 @@ Flaky
 
 To try it on tests that are flaky on purpose, clone this repository and run
 `seedflake run examples/go-flaky --seed 100`. For the Python example, first run
-`uv sync --project examples/python-flaky`. The Java one is `examples/java-maven-flaky`.
+`uv sync --project examples/python-flaky`. The Java ones are
+`examples/java-maven-flaky` and `examples/java-gradle-flaky`.
 
 If a folder holds projects in several languages, say which one you mean with
 `--lang`.
@@ -157,27 +158,31 @@ uses the Python in your project's `.venv` or `venv`. If there is none, it uses
 
 ### Java
 
-You need Maven, and nothing has to be added to your project. seedflake uses your
-`mvnw` if there is one, and `mvn` otherwise. `--target` takes goals and options, such
-as `--target "verify -pl core"`, and the default is `test`.
+You need Maven or Gradle, and nothing has to be added to your project. seedflake uses
+your `mvnw` or `gradlew` if there is one, and `mvn` or `gradle` otherwise. `--target`
+takes goals or tasks with their options, such as `--target "verify -pl core"` or
+`--target :core:test`, and the default is `test`. If a project has the files of both
+tools, the one with a wrapper is used, and otherwise Maven.
 
 - **Order.** With JUnit 5.7 or newer, the test methods are shuffled, and from 5.8 the
   classes too. Classes marked with `@TestMethodOrder` keep their own order.
 - **JUnit 4 and TestNG tests are not shuffled**, because they have no order that
   follows a seed. The report says so when a project uses them.
-- **Retries are turned off.** If your `pom.xml` turns them on, a test that needed a
-  retry still counts as failed.
+- **Retries do not hide failures.** A test that needed a retry counts as failed.
 - **All modules are tested**, also those that depend on a module with failing tests.
 - **A failing `@BeforeAll` or `@AfterAll`** is reported for the class, with "no single
   test to blame".
+- **Gradle** skips test tasks when nothing changed. seedflake makes them run every
+  time, without the build cache, with one test JVM at a time and without a daemon that
+  stays.
 
 What a hanging test looks like:
 
-| The test | What you see |
-|---|---|
-| can be interrupted, for example in `sleep` or waiting for a queue or a latch | the test's name, "timed out". The other tests still run |
-| cannot be interrupted, for example an endless loop, a `synchronized` deadlock or a read from a socket | only the class's name. Maven writes its reports one class at a time, so the class's other results in that run are lost |
-| hangs before any class starts | a broken run |
+| The test | Maven | Gradle |
+|---|---|---|
+| can be interrupted, for example in `sleep` or waiting for a queue or a latch | its name, "timed out". The other tests still run | the same |
+| cannot be interrupted, for example an endless loop, a `synchronized` deadlock or a read from a socket | only the class's name. Maven writes its reports one class at a time, so the class's other results in that run are lost | its name, "timed out". Tests that would run after it are missing in that run |
+| hangs before any test starts | a broken run | a broken run |
 
 The first case works because seedflake gives each test half of `--timeout`. If your
 project sets its own `junit.jupiter.execution.timeout.default` in
@@ -193,11 +198,12 @@ make dist     # writes the programs for a release to dist/
 ```
 
 The tests for Python need pytest. Run `uv sync --project examples/python-flaky`
-once, or they are skipped. The tests for Java need Maven and Java 17 or newer.
+once, or they are skipped. The tests for Java need Maven, Gradle
+and Java 17 or newer.
 
 The parser tests read recordings of real output. To record them again, for example
-after upgrading Go, pytest or JUnit, run the `record.sh` in the adapter's
-`testdata` folder.
+after upgrading Go, pytest, JUnit or Gradle, run the `record.sh` in the adapter's
+`testdata` folder, and `record-gradle.sh` for Gradle.
 
 ## License
 

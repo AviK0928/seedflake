@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -41,7 +43,8 @@ type Options struct {
 // Run runs cmd until it ends or reaches its time limit.
 //
 // The command gets its own process group. When Run returns, every process in
-// that group is dead, including any that the command left in the background.
+// that group is dead, including any that the command left in the background. The
+// same holds for the groups in cmd.GroupFile.
 //
 // A command that fails or times out is not an error: the result says so. An
 // error means that the command could not be run, or that ctx was cancelled.
@@ -74,6 +77,9 @@ func Run(ctx context.Context, cmd adapter.Command, opts Options) (adapter.ProcRe
 	var stoppedAt time.Time
 	c.Cancel = func() error {
 		stoppedAt = time.Now()
+		for _, id := range otherGroups(cmd.GroupFile) {
+			_ = signalGroup(id, syscall.SIGTERM)
+		}
 		return signalGroup(c.Process.Pid, syscall.SIGTERM)
 	}
 	// After this delay, exec kills the command itself. It also stops waiting for
@@ -87,11 +93,12 @@ func Run(ctx context.Context, cmd adapter.Command, opts Options) (adapter.ProcRe
 	stopped := !stoppedAt.IsZero()
 	if c.Process != nil {
 		// The command is gone, but processes it started may not be.
-		var grace time.Duration
-		if stopped {
-			grace = killDelay - time.Since(stoppedAt)
+		endGroup(c.Process.Pid, graceLeft(stopped, stoppedAt, 0))
+		for _, id := range otherGroups(cmd.GroupFile) {
+			// These can need a moment to end after the command did, also when all
+			// went well.
+			endGroup(id, graceLeft(stopped, stoppedAt, killDelay))
 		}
-		endGroup(c.Process.Pid, grace)
 	}
 
 	if ctx.Err() != nil {
@@ -112,6 +119,36 @@ func Run(ctx context.Context, cmd adapter.Command, opts Options) (adapter.ProcRe
 		StdoutPath: opts.StdoutPath,
 		StderrPath: opts.StderrPath,
 	}, nil
+}
+
+// graceLeft returns how much longer a group may take to exit by itself: the rest
+// of killDelay if it was told to stop, and otherwise normal.
+func graceLeft(stopped bool, stoppedAt time.Time, normal time.Duration) time.Duration {
+	if stopped {
+		return killDelay - time.Since(stoppedAt)
+	}
+	return normal
+}
+
+// otherGroups returns the process group IDs in the file at path. It returns none
+// if there is no file: the command did not get far enough to write it.
+func otherGroups(path string) []int {
+	if path == "" {
+		return nil
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var ids []int
+	for _, field := range strings.Fields(string(content)) {
+		// Never 0 or 1: a signal to "group 0" goes to seedflake itself, and one to
+		// "group 1" goes to every process of the user.
+		if id, err := strconv.Atoi(field); err == nil && id > 1 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // signalGroup sends sig to every process in a group. A negative number means

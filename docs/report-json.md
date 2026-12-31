@@ -50,7 +50,7 @@ that the runs do not affect each other.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `suite` | string | the Go package, Python file or Java class; in a Maven project with several modules, `module:class` |
+| `suite` | string | the Go package, Python file or Java class; in a project with several modules, `module:class`; for a test JVM, the Gradle task |
 | `name` | string | the test, with its subtest if it has one; `""` when no single test can be blamed, such as for `TestMain`, `@BeforeAll` or the teardown of a shared pytest fixture |
 | `result` | string | `flaky`, `failing`, `stable` or `skipped` |
 | `passed`, `failed` | number | in how many runs it did so; skips count as neither |

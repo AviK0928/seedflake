@@ -95,6 +95,12 @@ type Command struct {
 
 	// Dir is the absolute path of the folder to run in.
 	Dir string
+
+	// GroupFile is for a command that starts processes outside its own process
+	// group, as Gradle does with its daemon. The command writes the IDs of their
+	// groups to this file, one on each line, and the caller ends those groups
+	// together with the command. It may be empty.
+	GroupFile string
 }
 
 // ProcResult describes how a process ended and where its output is.

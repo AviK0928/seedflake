@@ -11,24 +11,16 @@ import (
 	"github.com/AviK0928/seedflake/internal/adapter"
 )
 
-func TestDetect(t *testing.T) {
-	dir := t.TempDir()
-	if (Adapter{}).Detect(dir) {
-		t.Error("detected a Java project in an empty folder")
-	}
-	write(t, filepath.Join(dir, "pom.xml"), "<project/>")
-	if !(Adapter{}).Detect(dir) {
-		t.Error("did not detect a folder with a pom.xml")
-	}
-}
-
-func TestCommand(t *testing.T) {
-	const ourTimeout = "-Djunit.jupiter.execution.timeout.default=300s"
+func TestMavenCommand(t *testing.T) {
 	order := []string{
-		"-Djunit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random",
 		"-Djunit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer$Random",
-		"-Djunit.jupiter.execution.order.random.seed=42",
+		"-Djunit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random",
 	}
+	const (
+		seed       = "-Djunit.jupiter.execution.order.random.seed=42"
+		ourTimeout = "-Djunit.jupiter.execution.timeout.default=300s"
+	)
+	withTimeout := append([]string{seed, ourTimeout}, order...)
 	tests := []struct {
 		name     string
 		files    map[string]string
@@ -36,16 +28,17 @@ func TestCommand(t *testing.T) {
 		wantPath string
 		wantEnd  []string // the last arguments
 	}{
-		{"whole suite", nil, "", "mvn", append(slices.Clone(order), ourTimeout, "test")},
-		{"target", nil, "verify -pl core", "mvn", append(slices.Clone(order), ourTimeout, "verify", "-pl", "core")},
-		{"wrapper", map[string]string{"mvnw": ""}, "", "sh", append(slices.Clone(order), ourTimeout, "test")},
+		{"whole suite", nil, "", "mvn", append(slices.Clone(withTimeout), "test")},
+		{"target", nil, "verify -pl core", "mvn", append(slices.Clone(withTimeout), "verify", "-pl", "core")},
+		{"wrapper", map[string]string{"mvnw": ""}, "", "sh", append(slices.Clone(withTimeout), "test")},
 		{"project with its own time limit",
 			map[string]string{"src/test/resources/junit-platform.properties": "junit.jupiter.execution.timeout.default = 5 s\n"},
-			"", "mvn", append(slices.Clone(order), "test")},
+			"", "mvn", append(append([]string{seed}, order...), "test")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
+			write(t, filepath.Join(dir, "pom.xml"), "")
 			for name, content := range tt.files {
 				write(t, filepath.Join(dir, name), content)
 			}

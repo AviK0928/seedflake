@@ -29,7 +29,7 @@ jobs:
         run: |
           python3 -m pip install uv==0.13.1
           uv sync --locked --project examples/python-flaky
-      # Maven itself is already on GitHub's machines.
+      # Maven and Gradle are already on GitHub's machines.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

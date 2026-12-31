@@ -1,0 +1,4 @@
+{"event":"task","task":":crash:test","engine":"junit-jupiter-engine-6.1.3.jar"}
+{"event":"start","task":":crash:test","module":"crash","class":"com.example.ExitTest","name":"exits()"}
+{"event":"finish","task":":crash:test","module":"crash","class":"com.example.ExitTest","name":"exits()","result":"SKIPPED","millis":404,"type":null,"message":null,"trace":""}
+{"event":"class","task":":crash:test","module":"crash","class":"com.example.ExitTest"}

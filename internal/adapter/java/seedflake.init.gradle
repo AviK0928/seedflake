@@ -1,0 +1,89 @@
+// The part of seedflake that runs inside Gradle.
+//
+// seedflake writes this file and settings.json into a temporary folder and passes
+// it to Gradle with --init-script, so the project itself does not change. It makes
+// every test task run for real, shuffles the tests, and appends one line of JSON
+// to events.jsonl when a test starts and when it ends. Gradle writes its own
+// reports only after a whole test task, so a run that is killed leaves none.
+
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
+def here = initscript.sourceFile.parentFile
+def settings = new JsonSlurper().parse(new File(here, 'settings.json'))
+def events = new File(here, 'events.jsonl')
+
+// This code runs in Gradle's daemon, which is not in the process group that
+// seedflake started. Tell seedflake which group to stop.
+new File(here, 'groups').text = "${ProcessHandle.current().pid()}\n"
+
+def write = { Map event ->
+    synchronized (events) {
+        events << JsonOutput.toJson(event) + '\n'
+    }
+}
+
+// Runs once, when the build files have been read and the tasks are known but have
+// not started. Settings made here win over the ones in the build files.
+gradle.taskGraph.whenReady { graph ->
+    graph.allTasks.findAll { it instanceof Test }.each { Test test ->
+        def root = gradle.rootProject.projectDir.toPath()
+        def module = root.relativize(test.project.projectDir.toPath()).toString()
+
+        // Gradle skips a test task when nothing changed since it last passed. The
+        // seed is a change, so that would not happen, but do not depend on it.
+        test.outputs.upToDateWhen { false }
+
+        // With failing tests, still run the tasks that depend on this one.
+        test.ignoreFailures = true
+        test.failFast = false
+        if (test.hasProperty('failOnNoDiscoveredTests')) { // since Gradle 9
+            test.failOnNoDiscoveredTests.set(false)
+        }
+
+        if (test.maxParallelForks > 1) {
+            test.maxParallelForks = 1
+            write(event: 'note', text: 'Gradle was told to run test classes in one JVM at a time, so that a seed gives ' +
+                    'the same order again. seedflake runs whole suites in parallel instead.')
+        }
+        settings.properties.each { name, value -> test.systemProperty(name, value) }
+
+        // For the log.
+        test.testLogging.exceptionFormat = 'full'
+        test.testLogging.showStandardStreams = true
+
+        test.doFirst {
+            def engine = test.classpath.files*.name.find { it.startsWith('junit-jupiter-engine-') }
+            write(event: 'task', task: test.path, engine: engine)
+        }
+        test.addTestListener(new TestListener() {
+            void beforeSuite(TestDescriptor suite) {
+            }
+
+            void beforeTest(TestDescriptor descriptor) {
+                write(event: 'start', task: test.path, module: module,
+                        'class': descriptor.className, name: descriptor.name)
+            }
+
+            void afterTest(TestDescriptor descriptor, TestResult result) {
+                def failure = result.exception
+                def trace = new StringWriter()
+                failure?.printStackTrace(new PrintWriter(trace))
+                write(event: 'finish', task: test.path, module: module,
+                        'class': descriptor.className, name: descriptor.name,
+                        result: result.resultType.toString(), millis: result.endTime - result.startTime,
+                        // The exception's class may not exist in Gradle's JVM, but
+                        // its text always starts with the name of that class.
+                        type: failure?.toString()?.split(':', 2)?.first(), message: failure?.message,
+                        trace: trace.toString().take(settings.maxText))
+            }
+
+            // A suite with a class name is a test class. Others are JVMs or tasks.
+            void afterSuite(TestDescriptor suite, TestResult result) {
+                if (suite.className != null) {
+                    write(event: 'class', task: test.path, module: module, 'class': suite.className)
+                }
+            }
+        })
+    }
+}

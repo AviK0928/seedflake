@@ -34,7 +34,7 @@ func findReports(workspace string) ([]reportFile, error) {
 		if err != nil {
 			return err
 		}
-		if !entry.IsDir() || !isBuildOutput(path) {
+		if !entry.IsDir() || !isMavenOutput(path) {
 			return nil
 		}
 		module, err := filepath.Rel(workspace, filepath.Dir(path))
@@ -74,7 +74,7 @@ func reportsIn(output string) ([]string, error) {
 }
 
 // suite is the content of a report. The names of the XML elements are the ones
-// that Ant once used. Maven and Gradle both write them.
+// that Ant once used, and most tools still write them.
 type suite struct {
 	Name       string `xml:"name,attr"`
 	Properties []struct {
@@ -125,12 +125,19 @@ type results struct {
 	tests    []adapter.TestResult
 	index    map[adapter.TestID]int
 	finished map[string]bool // classes with a report, with their module
-	jupiter  string          // the version of JUnit 5 or 6, if a report shows it
+	jupiter  string          // the version of JUnit 5 or 6, if it is known
 	notes    []string
+
+	broken adapter.RunResult // set in place of all the others if the run is broken
 }
 
 func newResults(limit time.Duration) *results {
 	return &results{limit: limit, index: map[adapter.TestID]int{}, finished: map[string]bool{}}
+}
+
+// brokenRun returns the results of a run that has none.
+func brokenRun(reason, output string) *results {
+	return &results{broken: adapter.RunResult{Broken: true, BrokenReason: reason, BrokenOutput: output}}
 }
 
 // suiteName returns the TestID.Suite for a class. Two modules can have a class
@@ -175,30 +182,38 @@ func isClassLevel(name, class string) bool {
 
 func (r *results) testResult(id adapter.TestID, class string, c testCase) adapter.TestResult {
 	seconds, _ := strconv.ParseFloat(strings.ReplaceAll(c.Time, ",", ""), 64)
-	result := adapter.TestResult{ID: id, Status: adapter.StatusPassed, Duration: time.Duration(seconds * float64(time.Second))}
+	duration := time.Duration(seconds * float64(time.Second))
 	for _, problems := range [][]problem{c.Failures, c.Errors, c.FlakyFailures, c.FlakyErrors} {
-		if len(problems) == 0 {
-			continue
+		if len(problems) > 0 {
+			return r.failure(id, class, duration, problems[0], c.Stdout, c.Stderr)
 		}
-		p := problems[0]
-		result.Status = adapter.StatusFailed
-		result.Message = p.message(class)
-		if p.isTimeout(r.limit) {
-			result.Message = adapter.MessageTimedOut
-		}
-		result.Output = p.Text + p.Stack
-		for _, printed := range []string{c.Stdout, c.Stderr} {
-			if printed = strings.TrimSpace(printed); printed != "" {
-				result.Output += "\n--- the test printed ---\n" + printed
-			}
-		}
-		result.Output = result.Output[:min(len(result.Output), maxText)]
-		return result
 	}
+	status := adapter.StatusPassed
 	if c.Skipped != nil {
-		result.Status = adapter.StatusSkipped
+		status = adapter.StatusSkipped
 	}
-	return result
+	return adapter.TestResult{ID: id, Status: status, Duration: duration}
+}
+
+// failure returns the result of a test that failed because of p.
+func (r *results) failure(id adapter.TestID, class string, duration time.Duration, p problem, printed ...string) adapter.TestResult {
+	message := p.message(class)
+	if p.isTimeout(r.limit) {
+		message = adapter.MessageTimedOut
+	}
+	output := p.Text + p.Stack
+	for _, text := range printed {
+		if text = strings.TrimSpace(text); text != "" {
+			output += "\n--- the test printed ---\n" + text
+		}
+	}
+	return adapter.TestResult{
+		ID:       id,
+		Status:   adapter.StatusFailed,
+		Duration: duration,
+		Message:  message,
+		Output:   output[:min(len(output), maxText)],
+	}
 }
 
 // add stores a result. If there are several for one ID, a failure wins over a
@@ -255,7 +270,7 @@ func modulesWith(workspace, class string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if !entry.IsDir() || !isBuildOutput(path) {
+		if !entry.IsDir() || !isMavenOutput(path) {
 			return nil
 		}
 		if isFile(filepath.Join(path, "test-classes", file)) {

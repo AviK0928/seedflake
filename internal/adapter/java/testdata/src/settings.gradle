@@ -1,0 +1,4 @@
+rootProject.name = 'recordings'
+
+// crash is not in pom.xml: it ends its JVM, and the other modules must not.
+include 'core', 'legacy', 'crash'

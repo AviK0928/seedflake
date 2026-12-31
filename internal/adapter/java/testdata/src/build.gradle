@@ -1,0 +1,31 @@
+subprojects {
+    apply plugin: 'java'
+
+    repositories {
+        mavenCentral()
+    }
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 17
+    }
+}
+
+configure([project(':core'), project(':crash')]) {
+    dependencies {
+        testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
+    }
+    test {
+        useJUnitPlatform()
+    }
+}
+
+project(':legacy') {
+    dependencies {
+        testImplementation 'junit:junit:4.13.2'
+    }
+    test {
+        useJUnit()
+    }
+    // core has failing tests, and these must run all the same.
+    test.dependsOn(':core:test')
+}

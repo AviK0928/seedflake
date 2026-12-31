@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,48 @@ func TestRunLeavesNoChildBehind(t *testing.T) {
 			}
 			checkDead(t, strings.TrimSpace(read(t, filepath.Join(dir, "child"))))
 		})
+	}
+}
+
+// As Gradle does, the command starts a process in a group of its own and writes
+// down which group that is.
+func TestRunEndsTheGroupsInGroupFile(t *testing.T) {
+	const start = "set -m; sleep 300 & echo $! > groups; "
+	tests := []struct {
+		name    string
+		script  string
+		timeout time.Duration
+	}{
+		{"command ends", start, time.Minute},
+		{"command is stopped", start + "sleep 300", time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			// bash, because "set -m" gives background jobs their own group there,
+			// also without a terminal.
+			cmd := adapter.Command{Path: "bash", Args: []string{"-c", tt.script}, Dir: dir, GroupFile: filepath.Join(dir, "groups")}
+			if _, err := Run(t.Context(), cmd, options(dir, tt.timeout)); err != nil {
+				t.Fatal(err)
+			}
+			pid := strings.TrimSpace(read(t, cmd.GroupFile))
+			// A state of Z is a zombie: dead, but not yet noticed by its parent.
+			out, _ := exec.Command("ps", "-o", "stat=", "-p", pid).Output()
+			if state := strings.TrimSpace(string(out)); state != "" && !strings.HasPrefix(state, "Z") {
+				t.Errorf("process %s is still running (state %s)", pid, state)
+			}
+		})
+	}
+}
+
+func TestOtherGroupsIgnoresDangerousIDs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "groups")
+	if err := os.WriteFile(path, []byte("0\n1\n-1\n-5\nx\n42\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := otherGroups(path); !slices.Equal(got, []int{42}) {
+		t.Errorf("groups = %v, want only 42", got)
 	}
 }
 
