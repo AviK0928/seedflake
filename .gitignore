@@ -1,0 +1,17 @@
+# Built binaries. The leading slash matters: a plain "seedflake" would also
+# ignore the cmd/seedflake source folder.
+/bin/
+/seedflake
+
+# Reports
+.seedflake/
+
+# Go test and profiling output
+*.test
+coverage.out
+*.prof
+
+# Editors and macOS
+.vscode/
+.idea/
+.DS_Store
