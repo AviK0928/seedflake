@@ -144,6 +144,23 @@ func TestParseLongLine(t *testing.T) {
 	}
 }
 
+func TestParseDropsExcessOutput(t *testing.T) {
+	line := `{"Action":"output","Package":"p","Test":"TestNoisy","Output":"` + strings.Repeat("x", 1000) + `\n"}` + "\n"
+	result := parseFile(t, writeFile(t, `{"Action":"run","Package":"p","Test":"TestNoisy"}`+"\n"+
+		strings.Repeat(line, 1000)+`{"Action":"fail","Package":"p","Test":"TestNoisy"}`+"\n"), adapter.ProcResult{ExitCode: 1})
+
+	if got := len(result.Tests[0].Output); got < maxText || got > maxText+100 {
+		t.Errorf("kept %d bytes of output, want about %d", got, maxText)
+	}
+}
+
+func TestParseTruncatedRunIsBroken(t *testing.T) {
+	result := parseFile(t, "testdata/mixed.json", adapter.ProcResult{ExitCode: 1, Truncated: true})
+	if !result.Broken || !strings.Contains(result.BrokenReason, "too much output") {
+		t.Errorf("Broken = %t, BrokenReason = %q", result.Broken, result.BrokenReason)
+	}
+}
+
 // parseFile parses the recording at path. A missing file is a test failure.
 func parseFile(t *testing.T, path string, out adapter.ProcResult) adapter.RunResult {
 	t.Helper()

@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"flag"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AviK0928/seedflake/internal/analyze"
 )
@@ -72,7 +76,8 @@ func TestRunFindsFlakyTests(t *testing.T) {
 			t.Errorf("stdout lists %q, which is stable:\n%s", stable, stdout)
 		}
 	}
-	checkOutput(t, "stderr", stderr, "run 8/8  seed 107  ")
+	checkOutput(t, "stdout", stdout, "--workers 1 --seed 100")
+	checkOutput(t, "stderr", stderr, "8/8 runs, 2 flaky so far")
 }
 
 func TestRunStopsWhenTheProjectDoesNotCompile(t *testing.T) {
@@ -85,8 +90,106 @@ func TestRunStopsWhenTheProjectDoesNotCompile(t *testing.T) {
 		t.Errorf("exit code = %d, want %d", code, exitCannotRun)
 	}
 	checkOutput(t, "stdout", stdout, `cannot use "ten"`)
-	if strings.Contains(stderr, "run 2/5") {
+	if strings.Contains(stderr, "2/5 runs") {
 		t.Error("the broken build was repeated")
+	}
+}
+
+// A real Go test that starts a child process and then hangs. The child shares
+// the test's output, which on its own would keep go test waiting.
+const hangingTest = `package hang
+
+import (
+	"os"
+	"os/exec"
+	"strconv"
+	"testing"
+)
+
+func TestHang(t *testing.T) {
+	child := exec.Command("sleep", "300")
+	child.Stdout = os.Stdout
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(%q, []byte(strconv.Itoa(child.Process.Pid)), 0o644)
+	select {}
+}
+`
+
+func TestRunKillsTheChildrenOfAHangingTest(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "child")
+	writeFile(t, filepath.Join(dir, "go.mod"), "module hang\n\ngo 1.24.0\n")
+	writeFile(t, filepath.Join(dir, "hang_test.go"), fmt.Sprintf(hangingTest, pidFile))
+	// Compile the standard library first, so that the time limit is spent on
+	// the test and not on the compiler.
+	warmUp := exec.Command("go", "test", "-run=^$", ".")
+	warmUp.Dir = dir
+	if out, err := warmUp.CombinedOutput(); err != nil {
+		t.Fatalf("go test: %v\n%s", err, out)
+	}
+
+	code, stdout, _ := runProgram(t, "run", dir, "--runs", "1", "--timeout", "10s")
+	if code != exitFailing {
+		t.Errorf("exit code = %d, want %d", code, exitFailing)
+	}
+	checkOutput(t, "stdout", stdout, "hang TestHang\n")
+	checkOutput(t, "stdout", stdout, "timed out\n")
+
+	pid, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A state of Z is a zombie: dead, but not yet noticed by its parent.
+	out, _ := exec.Command("ps", "-o", "stat=", "-p", string(pid)).Output()
+	if state := strings.TrimSpace(string(out)); state != "" && !strings.HasPrefix(state, "Z") {
+		t.Errorf("the child is still running (state %s)", state)
+	}
+}
+
+// cancelWriter calls cancel once text has been written to it.
+type cancelWriter struct {
+	bytes.Buffer
+	text   string
+	cancel context.CancelFunc
+}
+
+func (w *cancelWriter) Write(p []byte) (int, error) {
+	n, err := w.Buffer.Write(p)
+	if strings.Contains(w.String(), w.text) {
+		w.cancel()
+	}
+	return n, err
+}
+
+func TestRunInterrupted(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	before := runtime.NumGoroutine()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var stdout bytes.Buffer
+	stderr := &cancelWriter{text: "4/500 runs", cancel: cancel}
+	code := run(ctx, []string{"run", examplePath, "--seed", "100", "--runs", "500", "--workers", "3"}, &stdout, stderr)
+
+	if code != exitFlaky {
+		t.Errorf("exit code = %d, want %d", code, exitFlaky)
+	}
+	checkOutput(t, "stdout", stdout.String(), "TestSometimesSlow")
+	checkOutput(t, "stderr", stderr.String(), "of 500 runs.")
+
+	left, err := filepath.Glob(filepath.Join(temp, "*"))
+	if err != nil || len(left) > 0 {
+		t.Errorf("left in the temporary folder: %v, %v", left, err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > before; {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d goroutines, want %d", runtime.NumGoroutine(), before)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -94,6 +197,7 @@ func TestExitCode(t *testing.T) {
 	flaky := analyze.Test{Verdict: analyze.Flaky}
 	failing := analyze.Test{Verdict: analyze.Failing}
 	stable := analyze.Test{Verdict: analyze.Stable}
+	oneTimeout := []analyze.ProblemRun{{}}
 	tests := []struct {
 		name        string
 		summary     analyze.Summary
@@ -104,7 +208,10 @@ func TestExitCode(t *testing.T) {
 		{"flaky", analyze.Summary{Tests: []analyze.Test{flaky, stable}}, false, 1},
 		{"failing", analyze.Summary{Tests: []analyze.Test{failing, stable}}, false, 3},
 		{"flaky wins over failing", analyze.Summary{Tests: []analyze.Test{flaky, failing}}, false, 1},
-		{"some runs broke", analyze.Summary{Broken: []analyze.BrokenRun{{}}, Tests: []analyze.Test{stable}}, false, 1},
+		{"some runs broke", analyze.Summary{Broken: []analyze.ProblemRun{{}}, Tests: []analyze.Test{stable}}, false, 1},
+		{"some runs timed out", analyze.Summary{Runs: 2, TimedOut: oneTimeout, Tests: []analyze.Test{stable}}, false, 1},
+		{"every run timed out, one test hangs", analyze.Summary{Runs: 1, TimedOut: oneTimeout, Tests: []analyze.Test{failing}}, false, 3},
+		{"every run timed out, no test to blame", analyze.Summary{Runs: 1, TimedOut: oneTimeout, Tests: []analyze.Test{stable}}, false, 2},
 		{"interrupted while clean", analyze.Summary{Tests: []analyze.Test{stable}}, true, 2},
 		{"interrupted after finding a flaky test", analyze.Summary{Tests: []analyze.Test{flaky}}, true, 1},
 	}

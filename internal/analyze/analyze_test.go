@@ -81,9 +81,35 @@ func TestAnalyzeBrokenRuns(t *testing.T) {
 	if got.Runs != 3 {
 		t.Errorf("Runs = %d, want 3", got.Runs)
 	}
-	want := []BrokenRun{{Index: 1, Seed: 101, Reason: "no build"}}
+	want := []ProblemRun{{Index: 1, Seed: 101, Reason: "no build"}}
 	if !slices.Equal(got.Broken, want) {
 		t.Errorf("Broken = %v, want %v", got.Broken, want)
+	}
+}
+
+func TestAnalyzeTimedOutRunsStillCount(t *testing.T) {
+	runs := runsOf("pf")
+	runs[1].TimedOut = true
+
+	got := Analyze(runs)
+	want := []ProblemRun{{Index: 1, Seed: 101, Reason: "timed out"}}
+	if !slices.Equal(got.TimedOut, want) {
+		t.Errorf("TimedOut = %v, want %v", got.TimedOut, want)
+	}
+	if got.Count(Flaky) != 1 {
+		t.Errorf("found %d flaky tests, want 1", got.Count(Flaky))
+	}
+}
+
+func TestCounterFlaky(t *testing.T) {
+	var c Counter
+	var got []int
+	for _, run := range runsOf("ppbfp") {
+		c.Add(run)
+		got = append(got, c.Flaky())
+	}
+	if want := []int{0, 0, 0, 1, 1}; !slices.Equal(got, want) {
+		t.Errorf("flaky tests after each run = %v, want %v", got, want)
 	}
 }
 

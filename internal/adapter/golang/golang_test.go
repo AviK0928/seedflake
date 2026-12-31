@@ -24,7 +24,7 @@ func TestDetect(t *testing.T) {
 }
 
 func TestCommand(t *testing.T) {
-	flags := []string{"test", "-json", "-count=1", "-shuffle=42", "-timeout=1m30s"}
+	flags := []string{"test", "-json", "-count=1", "-shuffle=42", "-timeout=1m21s"}
 	tests := []struct {
 		name   string
 		target string
@@ -36,7 +36,7 @@ func TestCommand(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			run := adapter.RunSpec{Workspace: "/work", Seed: 42, Timeout: 90 * time.Second, Target: tt.target}
+			run := adapter.RunSpec{Workspace: "/work", ScratchDir: "/scratch", Seed: 42, Timeout: 90 * time.Second, Target: tt.target}
 			got, err := Adapter{}.Command(run)
 			if err != nil {
 				t.Fatal(err)
@@ -47,6 +47,21 @@ func TestCommand(t *testing.T) {
 			if want := slices.Concat(flags, tt.want); !slices.Equal(got.Args, want) {
 				t.Errorf("Args = %q\nwant   %q", got.Args, want)
 			}
+			if want := []string{"GOTMPDIR=/scratch"}; !slices.Equal(got.Env, want) {
+				t.Errorf("Env = %q, want %q", got.Env, want)
+			}
 		})
+	}
+}
+
+func TestPackageTimeout(t *testing.T) {
+	tests := []struct{ run, want time.Duration }{
+		{10 * time.Minute, 9*time.Minute + 30*time.Second},
+		{10 * time.Second, 9 * time.Second},
+	}
+	for _, tt := range tests {
+		if got := packageTimeout(tt.run); got != tt.want {
+			t.Errorf("packageTimeout(%s) = %s, want %s", tt.run, got, tt.want)
+		}
 	}
 }

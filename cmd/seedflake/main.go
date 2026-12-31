@@ -12,13 +12,13 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"syscall"
-	"time"
 
 	"github.com/AviK0928/seedflake/internal/adapter"
 	"github.com/AviK0928/seedflake/internal/adapter/golang"
 	"github.com/AviK0928/seedflake/internal/analyze"
 	"github.com/AviK0928/seedflake/internal/pool"
 	"github.com/AviK0928/seedflake/internal/report"
+	"github.com/AviK0928/seedflake/internal/workspace"
 )
 
 // adapters lists the supported languages.
@@ -53,9 +53,7 @@ Flags:
   --lang NAME      auto, go, java or python (default auto)
   --runs N         how many times to run the suite (default 20)
   --workers N      how many runs happen at once (default 2)
-                   (not used yet: this version does one at a time)
   --timeout TIME   limit for one run of the suite, such as 90s or 5m (default 10m)
-                   (this version applies it to each Go package)
   --seed N         base seed; runs use N, N+1, N+2 and so on (default random)
   --target WHAT    Go packages, a pytest path, or a Maven or Gradle task
                    (default: the whole suite)
@@ -71,10 +69,12 @@ Exit codes:
 `
 
 func main() {
-	// The first Ctrl-C stops the runs but still prints a report. Calling stop
-	// restores the normal behaviour, so a second Ctrl-C quits at once.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	context.AfterFunc(ctx, stop)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	context.AfterFunc(ctx, func() {
+		// Restore the normal behaviour, so that a second Ctrl-C quits at once.
+		stop()
+		fmt.Fprintln(os.Stderr, "\nStopping. Press Ctrl-C again to quit without cleaning up.")
+	})
 	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -121,22 +121,14 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 
 	printSettings(stdout, cfg, chosen.Name())
-	runs, err := pool.Run(ctx, pool.Options{
-		Adapter:    chosen,
-		ProjectDir: cfg.projectDir,
-		Target:     cfg.target,
-		Runs:       cfg.runs,
-		Seed:       cfg.seed,
-		Timeout:    cfg.timeout,
-		OnRun:      func(r adapter.Run) { printProgress(stderr, r, cfg.runs) },
-	})
+	runs, err := doRuns(ctx, cfg, chosen, stderr)
 	interrupted := errors.Is(err, context.Canceled)
 	if err != nil && !interrupted {
 		fmt.Fprintf(stderr, "seedflake: %v\n", err)
 		return exitCannotRun
 	}
 	if interrupted {
-		fmt.Fprintf(stderr, "\nInterrupted after %d of %d runs.\n", len(runs), cfg.runs)
+		fmt.Fprintf(stderr, "Interrupted after %d of %d runs.\n", len(runs), cfg.runs)
 		if len(runs) == 0 {
 			return exitCannotRun
 		}
@@ -148,8 +140,36 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return exitCannotRun
 	}
 	summary := analyze.Analyze(runs)
-	report.Table(stdout, summary)
+	report.Table(stdout, summary, report.Settings{Workers: cfg.workers, Seed: cfg.seed})
 	return exitCode(summary, interrupted)
+}
+
+// doRuns copies the project, runs its tests and removes the copies, showing
+// progress on stderr. It can return finished runs together with an error.
+func doRuns(ctx context.Context, cfg config, chosen adapter.Adapter, stderr io.Writer) ([]adapter.Run, error) {
+	copies, err := workspace.Create(ctx, cfg.projectDir, cfg.workers, cfg.outDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		// Not worth losing the results for.
+		if err := copies.Remove(); err != nil {
+			fmt.Fprintf(stderr, "seedflake: %v\n", err)
+		}
+	}()
+
+	progress := report.NewProgress(stderr, cfg.runs, cfg.workers)
+	defer progress.Finish()
+	return pool.Run(ctx, pool.Options{
+		Adapter:    chosen,
+		ProjectDir: cfg.projectDir,
+		Copies:     copies,
+		Target:     cfg.target,
+		Runs:       cfg.runs,
+		Seed:       cfg.seed,
+		Timeout:    cfg.timeout,
+		OnRun:      progress.Add,
+	})
 }
 
 // chooseAdapter finds the adapter for the project, following --lang.
@@ -162,14 +182,18 @@ func chooseAdapter(cfg config) (adapter.Adapter, error) {
 
 // exitCode turns the results into the program's exit code.
 func exitCode(s analyze.Summary, interrupted bool) int {
+	someTimedOut := len(s.TimedOut) > 0 && len(s.TimedOut) < s.Runs
 	switch {
-	case s.Count(analyze.Flaky) > 0 || len(s.Broken) > 0:
+	case s.Count(analyze.Flaky) > 0 || len(s.Broken) > 0 || someTimedOut:
 		return exitFlaky
 	case interrupted:
 		// Not all the runs happened, so this must not look like a clean result.
 		return exitCannotRun
 	case s.Count(analyze.Failing) > 0:
 		return exitFailing
+	case len(s.TimedOut) > 0:
+		// Every run was cut short and no test is to blame: the limit is too low.
+		return exitCannotRun
 	default:
 		return exitClean
 	}
@@ -193,29 +217,11 @@ func printSettings(w io.Writer, cfg config, language string) {
 	fmt.Fprintf(w, "  project   %s\n", cfg.projectDir)
 	fmt.Fprintf(w, "  language  %s\n", language)
 	fmt.Fprintf(w, "  target    %s\n", target)
-	fmt.Fprintf(w, "  runs      %d, one at a time\n", cfg.runs)
+	fmt.Fprintf(w, "  runs      %d\n", cfg.runs)
+	fmt.Fprintf(w, "  workers   %d\n", cfg.workers)
 	fmt.Fprintf(w, "  seeds     %s\n", seed)
-	fmt.Fprintf(w, "  timeout   %s per package\n", cfg.timeout)
+	fmt.Fprintf(w, "  timeout   %s per run\n", cfg.timeout)
 	fmt.Fprintln(w)
-}
-
-// printProgress writes one line about a finished run.
-func printProgress(w io.Writer, r adapter.Run, total int) {
-	outcome := "all passed"
-	failed := 0
-	for _, t := range r.Result.Tests {
-		if t.Status == adapter.StatusFailed {
-			failed++
-		}
-	}
-	if failed > 0 {
-		outcome = fmt.Sprintf("%d failed", failed)
-	}
-	if r.Result.Broken {
-		outcome = "broken"
-	}
-	fmt.Fprintf(w, "run %d/%d  seed %d  %s  (%s)\n",
-		r.Spec.Index+1, total, r.Spec.Seed, outcome, r.Duration.Round(10*time.Millisecond))
 }
 
 // version returns the version the Go toolchain recorded in the binary. It comes

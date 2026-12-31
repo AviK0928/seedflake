@@ -8,11 +8,8 @@ that will find them in Go, Java and Python projects by running the test suite
 many times, each time in a different order, and comparing the results test by
 test.
 
-> **Status:** early development. It works for Go projects, one run at a time.
-> Java and Python are not supported yet.
->
-> It currently runs the tests in your project folder and not in a copy, so
-> commit your work first and do not edit files while it runs.
+> **Status:** early development. It works for Go projects. Java and Python are not
+> supported yet.
 
 ## Build
 
@@ -54,8 +51,21 @@ seedflake run [path] [flags]
 | 2 | Could not run: bad flags, build failure, or language not detected |
 | 3 | No flaky tests, but some tests fail every time |
 
-`--workers` and `--out` are accepted but not used yet, and `--timeout` applies to
-each Go package.
+`--out` is accepted but not used yet.
+
+## How it runs your tests
+
+- **In copies.** Each worker gets its own temporary copy of the project, including
+  changes you have not committed. Your folder is never written to. The copies
+  leave out `.git`, virtual environments, caches and build output. Files outside
+  the project folder, such as `../lib`, are not copied, so a project that needs
+  them will not build yet.
+- **Several at once.** Copies do not separate ports, databases or files outside
+  the project. If a flaky test uses one of those, confirm it with `--workers 1`.
+- **One copy, many runs.** A worker uses its copy again and again, so a file that
+  one run leaves behind is still there for that worker's next run.
+- **Ctrl-C** stops the runs, reports on the ones that finished and removes the
+  copies. Pressing it again quits at once.
 
 ## Development
 

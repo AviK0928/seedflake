@@ -97,11 +97,15 @@ type ProcResult struct {
 	// TimedOut is true when the run was killed for exceeding its time limit.
 	TimedOut bool
 
+	// Truncated is true when the process printed more than the output limit, so
+	// the files hold only the beginning.
+	Truncated bool
+
 	// Duration is how long the process ran.
 	Duration time.Duration
 
-	// StdoutPath and StderrPath are files holding the complete output. They are
-	// paths because the output of a large suite may not fit well in memory.
+	// StdoutPath and StderrPath are files holding the output. They are paths
+	// because the output of a large suite may not fit well in memory.
 	StdoutPath string
 	StderrPath string
 }
@@ -133,6 +137,7 @@ type RunResult struct {
 type Run struct {
 	Spec     RunSpec
 	Result   RunResult
+	TimedOut bool // the whole run was stopped at its time limit
 	Duration time.Duration
 }
 

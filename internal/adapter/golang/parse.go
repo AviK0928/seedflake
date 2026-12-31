@@ -20,6 +20,10 @@ const (
 	messageOutside  = "failed outside any test"
 )
 
+// maxText is the most output kept in memory for one test, one package or one
+// build. The rest is dropped, so a noisy test cannot use up the memory.
+const maxText = 32 << 10
+
 // event is one line of "go test -json" output. "go doc test2json" describes the
 // test events and "go help buildjson" the build events, which have ImportPath
 // instead of Package.
@@ -46,11 +50,22 @@ func (Adapter) Parse(_ adapter.RunSpec, out adapter.ProcResult) (adapter.RunResu
 	if err != nil {
 		return adapter.RunResult{}, fmt.Errorf("read go test output: %w", err)
 	}
-	stderr, err := os.ReadFile(out.StderrPath)
+	stderr, err := readStart(out.StderrPath)
 	if err != nil {
 		return adapter.RunResult{}, fmt.Errorf("read go test errors: %w", err)
 	}
-	return events.result(out, string(stderr)), nil
+	return events.result(out, stderr), nil
+}
+
+// readStart returns the first maxText bytes of a file.
+func readStart(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxText))
+	return string(b), err
 }
 
 // eventLog collects the events of one run, grouped by package.
@@ -59,7 +74,7 @@ type eventLog struct {
 	byPath   map[string]*packageLog
 
 	failedBuilds []string
-	buildOutput  strings.Builder // compiler errors, and any line that is not JSON
+	buildOutput  text // compiler errors, and any line that is not JSON
 }
 
 // packageLog is what we know about one package.
@@ -95,7 +110,7 @@ func readEvents(r io.Reader) (*eventLog, error) {
 			if json.Unmarshal(line, &e) == nil {
 				log.add(e)
 			} else if err == nil {
-				log.buildOutput.Write(line)
+				log.buildOutput.add(string(line))
 			}
 			// Otherwise it is a last line cut short because the run was killed.
 		}
@@ -112,7 +127,7 @@ func readEvents(r io.Reader) (*eventLog, error) {
 func (l *eventLog) add(e event) {
 	if e.Package == "" {
 		// A build event. The later package event says which build failed.
-		l.buildOutput.WriteString(e.Output)
+		l.buildOutput.add(e.Output)
 		return
 	}
 	p := l.byPath[e.Package]
@@ -173,13 +188,20 @@ func (p *packageLog) addTestEvent(e event) {
 func (t *testLog) finish(status adapter.Status, e event) {
 	t.status = status
 	t.duration = time.Duration(e.Elapsed * float64(time.Second))
-	if status == adapter.StatusPassed {
+	if status != adapter.StatusFailed {
 		t.capture = capture{} // free the output, nobody will read it
 	}
 }
 
 // result turns the events into a RunResult.
 func (l *eventLog) result(out adapter.ProcResult, stderr string) adapter.RunResult {
+	if out.Truncated {
+		// Some results are missing, and nothing says which.
+		return adapter.RunResult{
+			Broken:       true,
+			BrokenReason: "the tests printed too much output, so the results are incomplete",
+		}
+	}
 	if len(l.failedBuilds) > 0 {
 		return adapter.RunResult{
 			Broken:       true,
@@ -367,14 +389,14 @@ func parent(name string) string {
 // capture keeps a test's output and picks out the lines that say what went
 // wrong.
 type capture struct {
-	output    strings.Builder
+	output    text
 	errorLine string // first line printed by t.Error, t.Fatal and similar
 	panicLine string
 	firstLine string // first line of any other output
 }
 
 func (c *capture) write(e event) {
-	c.output.WriteString(e.Output)
+	c.output.add(e.Output)
 	line := strings.TrimSpace(e.Output)
 	if line == "" || e.OutputType == "frame" || isFrame(line) {
 		return
@@ -399,6 +421,28 @@ func (c *capture) message() string {
 		}
 	}
 	return ""
+}
+
+// text collects output up to maxText bytes.
+type text struct {
+	kept strings.Builder
+	cut  bool
+}
+
+func (t *text) add(s string) {
+	if room := maxText - t.kept.Len(); len(s) > room {
+		s = s[:room]
+		t.cut = true
+	}
+	t.kept.WriteString(s)
+}
+
+// String returns the text, with a note at the end if some was dropped.
+func (t *text) String() string {
+	if t.cut {
+		return t.kept.String() + "\n(the rest of the output was dropped)\n"
+	}
+	return t.kept.String()
 }
 
 func setOnce(field *string, value string) {

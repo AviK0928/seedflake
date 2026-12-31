@@ -46,8 +46,8 @@ type Test struct {
 // Ran returns how many times the test ran.
 func (t Test) Ran() int { return t.Passed + t.Failed }
 
-// BrokenRun is a run that produced no usable results.
-type BrokenRun struct {
+// ProblemRun is a run that did not go normally.
+type ProblemRun struct {
 	Index  int
 	Seed   int64
 	Reason string
@@ -55,9 +55,15 @@ type BrokenRun struct {
 
 // Summary is the result of comparing all the runs.
 type Summary struct {
-	// Runs counts every finished run, including the broken ones.
-	Runs   int
-	Broken []BrokenRun
+	// Runs counts every finished run, including the ones below.
+	Runs int
+
+	// Broken lists the runs that produced no usable results.
+	Broken []ProblemRun
+
+	// TimedOut lists the runs that were stopped at the time limit. The results
+	// they had by then are counted.
+	TimedOut []ProblemRun
 
 	// Tests is sorted by verdict, then by how often the test failed, then by
 	// name.
@@ -80,35 +86,70 @@ func (s Summary) Count(v Verdict) int {
 
 // Analyze compares the runs and classifies every test in them.
 func Analyze(runs []adapter.Run) Summary {
-	summary := Summary{Runs: len(runs)}
-	byID := map[adapter.TestID]*Test{}
+	var c Counter
 	for _, run := range runs {
-		for _, note := range run.Result.Notes {
-			if !slices.Contains(summary.Notes, note) {
-				summary.Notes = append(summary.Notes, note)
-			}
-		}
-		if run.Result.Broken {
-			summary.Broken = append(summary.Broken, BrokenRun{
-				Index:  run.Spec.Index,
-				Seed:   run.Spec.Seed,
-				Reason: run.Result.BrokenReason,
-			})
-			continue
-		}
-		for _, result := range run.Result.Tests {
-			t := byID[result.ID]
-			if t == nil {
-				t = &Test{ID: result.ID}
-				byID[result.ID] = t
-			}
-			t.add(result, run.Spec.Seed)
+		c.Add(run)
+	}
+	return c.Summary()
+}
+
+// Counter collects runs one at a time, for showing results while the runs are
+// still going on. The zero value is ready to use. It is not safe for concurrent
+// use.
+type Counter struct {
+	summary Summary // everything except Tests
+	tests   map[adapter.TestID]*Test
+}
+
+// Add counts one finished run.
+func (c *Counter) Add(run adapter.Run) {
+	c.summary.Runs++
+	for _, note := range run.Result.Notes {
+		if !slices.Contains(c.summary.Notes, note) {
+			c.summary.Notes = append(c.summary.Notes, note)
 		}
 	}
+	problem := ProblemRun{Index: run.Spec.Index, Seed: run.Spec.Seed}
+	if run.Result.Broken {
+		problem.Reason = run.Result.BrokenReason
+		c.summary.Broken = append(c.summary.Broken, problem)
+		return
+	}
+	if run.TimedOut {
+		problem.Reason = "timed out"
+		c.summary.TimedOut = append(c.summary.TimedOut, problem)
+	}
+	if c.tests == nil {
+		c.tests = map[adapter.TestID]*Test{}
+	}
+	for _, result := range run.Result.Tests {
+		t := c.tests[result.ID]
+		if t == nil {
+			t = &Test{ID: result.ID}
+			c.tests[result.ID] = t
+		}
+		t.add(result, run.Spec.Seed)
+	}
+}
 
-	for _, t := range byID {
-		t.Verdict = classify(t.Passed, t.Failed)
-		summary.Tests = append(summary.Tests, *t)
+// Flaky returns how many tests are flaky so far.
+func (c *Counter) Flaky() int {
+	n := 0
+	for _, t := range c.tests {
+		if classify(t.Passed, t.Failed) == Flaky {
+			n++
+		}
+	}
+	return n
+}
+
+// Summary returns the result of comparing the runs added so far.
+func (c *Counter) Summary() Summary {
+	summary := c.summary
+	for _, t := range c.tests {
+		test := *t
+		test.Verdict = classify(t.Passed, t.Failed)
+		summary.Tests = append(summary.Tests, test)
 	}
 	slices.SortFunc(summary.Tests, compareTests)
 	return summary

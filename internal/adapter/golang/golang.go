@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AviK0928/seedflake/internal/adapter"
 )
@@ -36,8 +37,7 @@ func (Adapter) Command(run adapter.RunSpec) (adapter.Command, error) {
 		"-json",
 		"-count=1", // never reuse a cached result
 		"-shuffle=" + strconv.FormatInt(run.Seed, 10),
-		// Applies to each package. When it fires, Go names the running tests.
-		"-timeout=" + run.Timeout.String(),
+		"-timeout=" + packageTimeout(run.Timeout).String(),
 	}
 	packages := strings.Fields(run.Target)
 	if len(packages) == 0 {
@@ -46,6 +46,17 @@ func (Adapter) Command(run adapter.RunSpec) (adapter.Command, error) {
 	return adapter.Command{
 		Path: "go",
 		Args: append(args, packages...),
-		Dir:  run.Workspace,
+		// go test builds its test programs in a temporary folder, and leaves it
+		// behind when it is killed. Put it where it will be cleaned up.
+		Env: []string{"GOTMPDIR=" + run.ScratchDir},
+		Dir: run.Workspace,
 	}, nil
+}
+
+// packageTimeout returns the time limit to give go test, which applies it to
+// each package. It is a little shorter than the limit for the whole run, so
+// that when one test hangs, Go usually stops that package itself and the other
+// packages can finish.
+func packageTimeout(run time.Duration) time.Duration {
+	return run - min(run/10, 30*time.Second)
 }
