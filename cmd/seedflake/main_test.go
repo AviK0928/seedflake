@@ -230,6 +230,12 @@ func TestRunKillsTheChildrenOfAHangingTest(t *testing.T) {
 	checkOutput(t, "stdout", stdout, "hang TestHang\n")
 	checkOutput(t, "stdout", stdout, "timed out\n")
 
+	checkProcessEnded(t, pidFile)
+}
+
+// checkProcessEnded checks that the process whose ID is in pidFile is gone.
+func checkProcessEnded(t *testing.T, pidFile string) {
+	t.Helper()
 	pid, err := os.ReadFile(pidFile)
 	if err != nil {
 		t.Fatal(err)

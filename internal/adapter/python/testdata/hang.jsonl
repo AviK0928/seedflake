@@ -1,0 +1,7 @@
+{"id": "test_hang.py::test_quick", "event": "start"}
+{"id": "test_hang.py::test_quick", "when": "setup", "seconds": 3.850000211969018e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_hang.py::test_quick", "when": "call", "seconds": 2.96669895760715e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_hang.py::test_quick", "when": "teardown", "seconds": 2.6875000912696123e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_hang.py::test_quick", "event": "finish"}
+{"id": "test_hang.py::test_hangs", "event": "start"}
+{"id": "test_hang.py::test_hangs", "when": "setup", "seconds": 2.0082981791347265e-05, "outcome": "passed", "event": "stage"}

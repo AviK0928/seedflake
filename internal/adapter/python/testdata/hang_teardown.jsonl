@@ -1,0 +1,3 @@
+{"id": "test_hang.py::test_hangs_in_teardown", "event": "start"}
+{"id": "test_hang.py::test_hangs_in_teardown", "when": "setup", "seconds": 6.187497638165951e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_hang.py::test_hangs_in_teardown", "when": "call", "seconds": 2.7542002499103546e-05, "outcome": "passed", "event": "stage"}

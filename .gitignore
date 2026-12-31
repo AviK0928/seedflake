@@ -12,6 +12,11 @@
 coverage.out
 *.prof
 
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
 # Editors and macOS
 .vscode/
 .idea/

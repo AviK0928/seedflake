@@ -11,7 +11,7 @@ results test by test. For each flaky test you get:
 - the failure messages, grouped
 - the exact command that repeats a failing run
 
-> **Status:** works for Go projects. Java and Python are planned.
+> **Status:** works for Go and Python (pytest) projects. Java is planned.
 
 ## Install
 
@@ -47,7 +47,11 @@ Flaky
 ```
 
 To try it on tests that are flaky on purpose, clone this repository and run
-`seedflake run examples/go-flaky --seed 100`.
+`seedflake run examples/go-flaky --seed 100`. For the Python example, first run
+`uv sync --project examples/python-flaky`.
+
+If a folder holds both a Go and a Python project, say which one you mean with
+`--lang`.
 
 | Flag | Meaning | Default |
 |---|---|---|
@@ -120,12 +124,36 @@ break that assumption.
   copied, so a project that needs them will not build yet.
 - **Several at once.** Copies do not separate ports, databases or files outside
   the project. If a flaky test uses one of those, confirm it with `--workers 1`.
-- **In a different order each time.** Go shuffles the tests inside each package. It
-  does not shuffle subtests or the order of packages.
+- **In a different order each time.** The sections below say what is shuffled in
+  each language.
 - **One copy, many runs.** A worker uses its copy again and again, so a file that
   one run leaves behind is still there for that worker's next run.
 - **Ctrl-C** stops the runs, reports on the ones that finished and removes the
   copies. Pressing it again quits at once.
+
+### Go
+
+`go test` shuffles the tests inside each package. It does not shuffle subtests or
+the order of packages.
+
+### Python
+
+You need pytest 7 or newer, and nothing has to be added to your project. seedflake
+uses the Python in your project's `.venv` or `venv`. If there is none, it uses
+`python3`, which is also the way to use an environment that you activated.
+
+- **Order.** Folders are shuffled, then the files in each, then the classes and
+  tests in each file. Tests of one file stay together, as in a normal run. The seed
+  also sets `PYTHONHASHSEED`, which decides the order of sets, and Python's `random`.
+- **pytest-xdist is turned off**, because a seed could not repeat its order.
+- **Retries are turned off**, because they hide flaky tests. This covers
+  pytest-rerunfailures.
+- **xfail.** A test that fails as expected counts as passed. If it passes, that is
+  a failure with `strict=True`. Without it, the report has a note.
+- **Shared fixtures.** When the teardown of a class, module or session fixture
+  fails, pytest blames the test that ran last. seedflake reports it for the file
+  that has the fixture, as "outside any test".
+- **A file that does not load** makes the whole run a broken run.
 
 ## Development
 
@@ -136,9 +164,12 @@ make build    # writes bin/seedflake
 make dist     # writes the programs for a release to dist/
 ```
 
-The parser tests read recordings of real `go test` output. To record them again,
-for example after upgrading Go, run
-`sh internal/adapter/golang/testdata/record.sh`.
+The tests for Python need pytest. Run `uv sync --project examples/python-flaky`
+once, or they are skipped.
+
+The parser tests read recordings of real output. To record them again, for example
+after upgrading Go or pytest, run the `record.sh` in
+`internal/adapter/golang/testdata` or `internal/adapter/python/testdata`.
 
 ## License
 

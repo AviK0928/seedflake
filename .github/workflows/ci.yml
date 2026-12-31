@@ -22,6 +22,13 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Install pytest for the Python tests
+        run: |
+          python3 -m pip install uv==0.13.1
+          uv sync --locked --project examples/python-flaky
       - name: Lint (gofmt and go vet)
         run: make lint
       - name: Test with the race detector

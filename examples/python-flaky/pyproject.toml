@@ -1,0 +1,16 @@
+[project]
+name = "python-flaky"
+version = "0.0.0"
+description = "A tiny project whose tests are flaky on purpose."
+requires-python = ">=3.10"
+
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    # Not used here. seedflake's own tests need them.
+    "pytest-rerunfailures>=16",
+    "pytest-xdist>=3.8",
+]
+
+[tool.uv]
+package = false

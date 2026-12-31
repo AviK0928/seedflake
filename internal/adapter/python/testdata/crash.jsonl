@@ -1,0 +1,7 @@
+{"id": "test_crash.py::test_before", "event": "start"}
+{"id": "test_crash.py::test_before", "when": "setup", "seconds": 3.5624951124191284e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_crash.py::test_before", "when": "call", "seconds": 2.8582988306879997e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_crash.py::test_before", "when": "teardown", "seconds": 2.766697434708476e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_crash.py::test_before", "event": "finish"}
+{"id": "test_crash.py::test_exits", "event": "start"}
+{"id": "test_crash.py::test_exits", "when": "setup", "seconds": 1.8833030480891466e-05, "outcome": "passed", "event": "stage"}

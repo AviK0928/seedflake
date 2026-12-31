@@ -1,0 +1,70 @@
+{"id": "test_outcomes.py::test_skip", "event": "start"}
+{"id": "test_outcomes.py::test_skip", "when": "setup", "seconds": 3.6582991015166044e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_skip", "when": "call", "seconds": 3.845803439617157e-05, "outcome": "skipped", "event": "stage"}
+{"id": "test_outcomes.py::test_skip", "when": "teardown", "seconds": 2.8915994334965944e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_skip", "event": "finish"}
+{"id": "test_outcomes.py::test_text[good]", "event": "start"}
+{"id": "test_outcomes.py::test_text[good]", "when": "setup", "seconds": 6.062502507120371e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_text[good]", "when": "call", "seconds": 2.195901470258832e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_text[good]", "when": "teardown", "seconds": 2.441700780764222e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_text[good]", "event": "finish"}
+{"id": "test_outcomes.py::test_xfail_not_run", "event": "start"}
+{"id": "test_outcomes.py::test_xfail_not_run", "when": "setup", "seconds": 2.512504579499364e-05, "outcome": "skipped", "xfail": false, "event": "stage"}
+{"id": "test_outcomes.py::test_xfail_not_run", "when": "teardown", "seconds": 2.2042018827050924e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_xfail_not_run", "event": "finish"}
+{"id": "test_outcomes.py::test_xfail_passes", "event": "start"}
+{"id": "test_outcomes.py::test_xfail_passes", "when": "setup", "seconds": 1.9583036191761494e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_xfail_passes", "when": "call", "seconds": 1.7208047211170197e-05, "outcome": "passed", "xfail": true, "event": "stage"}
+{"id": "test_outcomes.py::test_xfail_passes", "when": "teardown", "seconds": 1.7458980437368155e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_xfail_passes", "event": "finish"}
+{"id": "test_outcomes.py::TestCart::test_total", "event": "start"}
+{"id": "test_outcomes.py::TestCart::test_total", "when": "setup", "seconds": 5.841604433953762e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::TestCart::test_total", "when": "call", "seconds": 4.520901711657643e-05, "outcome": "failed", "message": "test_outcomes.py:58: AssertionError: 1 != 2", "output": "self = <test_outcomes.TestCart testMethod=test_total>\n\n    def test_total(self):\n>       self.assertEqual(1, 2)\nE       AssertionError: 1 != 2\n\ntest_outcomes.py:58: AssertionError", "event": "stage"}
+{"id": "test_outcomes.py", "outcome": "passed", "event": "shared"}
+{"id": "test_outcomes.py::TestCart::test_total", "when": "teardown", "seconds": 0.00015949999215081334, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::TestCart::test_total", "event": "finish"}
+{"id": "test_outcomes.py::test_fail", "event": "start"}
+{"id": "test_outcomes.py::test_fail", "when": "setup", "seconds": 1.854199217632413e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_fail", "when": "call", "seconds": 0.00011529203038662672, "outcome": "failed", "message": "test_outcomes.py:11: assert (1 + 1) == 3", "output": "def test_fail():\n>       assert 1 + 1 == 3\nE       assert (1 + 1) == 3\n\ntest_outcomes.py:11: AssertionError", "event": "stage"}
+{"id": "test_outcomes.py::test_fail", "when": "teardown", "seconds": 3.187498077750206e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_fail", "event": "finish"}
+{"id": "test_outcomes.py::test_setup_error", "event": "start"}
+{"id": "test_outcomes.py::test_setup_error", "when": "setup", "seconds": 4.962499951943755e-05, "outcome": "failed", "message": "conftest.py:6: RuntimeError: cannot connect", "output": "@pytest.fixture\n    def broken_setup():\n>       raise RuntimeError(\"cannot connect\")\nE       RuntimeError: cannot connect\n\nconftest.py:6: RuntimeError", "event": "stage"}
+{"id": "test_outcomes.py::test_setup_error", "when": "teardown", "seconds": 2.9999995604157448e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_setup_error", "event": "finish"}
+{"id": "test_outcomes.py::test_teardown_error", "event": "start"}
+{"id": "test_outcomes.py::test_teardown_error", "when": "setup", "seconds": 3.287498839199543e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_teardown_error", "when": "call", "seconds": 1.979200169444084e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_teardown_error", "when": "teardown", "seconds": 2.6667024940252304e-05, "outcome": "failed", "message": "conftest.py:12: RuntimeError: file is still open", "output": "@pytest.fixture\n    def broken_teardown():\n        yield\n>       raise RuntimeError(\"file is still open\")\nE       RuntimeError: file is still open\n\nconftest.py:12: RuntimeError", "event": "stage"}
+{"id": "test_outcomes.py::test_teardown_error", "event": "finish"}
+{"id": "test_outcomes.py::test_pass", "event": "start"}
+{"id": "test_outcomes.py::test_pass", "when": "setup", "seconds": 1.899997005239129e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_pass", "when": "call", "seconds": 1.837499439716339e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_pass", "when": "teardown", "seconds": 1.6833015251904726e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_pass", "event": "finish"}
+{"id": "test_outcomes.py::test_database", "event": "start"}
+{"id": "test_outcomes.py::test_database", "when": "setup", "seconds": 3.4416967537254095e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_database", "when": "call", "seconds": 1.8458988051861525e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_database", "when": "teardown", "seconds": 1.5707977581769228e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_database", "event": "finish"}
+{"id": "test_outcomes.py::test_text[a::b]", "event": "start"}
+{"id": "test_outcomes.py::test_text[a::b]", "when": "setup", "seconds": 5.208299262449145e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_text[a::b]", "when": "call", "seconds": 1.7249956727027893e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_text[a::b]", "when": "teardown", "seconds": 2.058397512882948e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_text[a::b]", "event": "finish"}
+{"id": "test_outcomes.py::test_xfail_strict_passes", "event": "start"}
+{"id": "test_outcomes.py::test_xfail_strict_passes", "when": "setup", "seconds": 1.7583020962774754e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_xfail_strict_passes", "when": "call", "seconds": 1.6209029126912355e-05, "outcome": "failed", "message": "[XPASS(strict)] bug 12", "output": "[XPASS(strict)] bug 12", "event": "stage"}
+{"id": "test_outcomes.py::test_xfail_strict_passes", "when": "teardown", "seconds": 2.2625026758760214e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_xfail_strict_passes", "event": "finish"}
+{"id": "test_outcomes.py::test_text[bad]", "event": "start"}
+{"id": "test_outcomes.py::test_text[bad]", "when": "setup", "seconds": 3.820803249254823e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_text[bad]", "when": "call", "seconds": 5.5750017054378986e-05, "outcome": "failed", "message": "test_outcomes.py:20: AssertionError: assert 'bad' != 'bad'", "output": "text = 'bad'\n\n    @pytest.mark.parametrize(\"text\", [\"good\", \"bad\", \"a::b\"])\n    def test_text(text):\n>       assert text != \"bad\"\nE       AssertionError: assert 'bad' != 'bad'\n\ntest_outcomes.py:20: AssertionError", "event": "stage"}
+{"id": "test_outcomes.py::test_text[bad]", "when": "teardown", "seconds": 2.566695911809802e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_text[bad]", "event": "finish"}
+{"id": "test_outcomes.py::test_xfail", "event": "start"}
+{"id": "test_outcomes.py::test_xfail", "when": "setup", "seconds": 1.754198456183076e-05, "outcome": "passed", "event": "stage"}
+{"id": "test_outcomes.py::test_xfail", "when": "call", "seconds": 2.475001383572817e-05, "outcome": "skipped", "xfail": true, "event": "stage"}
+{"id": "conftest.py", "outcome": "passed", "event": "shared"}
+{"id": "conftest.py", "outcome": "failed", "message": "shared teardown of fixture 'database': conftest.py:18: RuntimeError: cannot close the database", "output": "@pytest.fixture(scope=\"session\")\n    def database():\n        yield \"database\"\n>       raise RuntimeError(\"cannot close the database\")\nE       RuntimeError: cannot close the database\n\nconftest.py:18: RuntimeError", "event": "shared"}
+{"id": "test_outcomes.py::test_xfail", "event": "finish"}
