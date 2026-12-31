@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.example.OutcomesTest" time="0.003" tests="5" errors="1" skipped="1" failures="2" flakes="0">
+  <properties>
+    <property name="java.class.path" value="junit-jupiter-engine-6.1.3.jar"/>
+    <property name="surefire.test.class.path" value="junit-jupiter-engine-6.1.3.jar"/>
+  </properties>
+  <testcase name="passes" classname="com.example.OutcomesTest" time="0.004"/>
+  <testcase name="fails" classname="com.example.OutcomesTest" time="0.004">
+    <failure message="expected: &lt;3&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: expected: <3> but was: <2>
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:569)
+	at com.example.OutcomesTest.fails(OutcomesTest.java:18)
+]]></failure>
+    <system-out><![CDATA[printed by the test
+]]></system-out>
+    <rerunFailure message="expected: &lt;3&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">
+      <stackTrace><![CDATA[org.opentest4j.AssertionFailedError: expected: <3> but was: <2>
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:569)
+	at com.example.OutcomesTest.fails(OutcomesTest.java:18)
+]]></stackTrace>
+      <system-out><![CDATA[printed by the test
+]]></system-out>
+    </rerunFailure>
+  </testcase>
+  <testcase name="throwsAnException" classname="com.example.OutcomesTest" time="0.0">
+    <error message="cannot connect" type="java.lang.IllegalStateException"><![CDATA[java.lang.IllegalStateException: cannot connect
+	at com.example.OutcomesTest.throwsAnException(OutcomesTest.java:23)
+]]></error>
+    <rerunError message="cannot connect" type="java.lang.IllegalStateException">
+      <stackTrace><![CDATA[java.lang.IllegalStateException: cannot connect
+	at com.example.OutcomesTest.throwsAnException(OutcomesTest.java:23)
+]]></stackTrace>
+    </rerunError>
+  </testcase>
+  <testcase name="skipped" classname="com.example.OutcomesTest" time="0.0">
+    <skipped message="not today"/>
+  </testcase>
+  <testcase name="failsInside" classname="com.example.OutcomesTest$Inner" time="0.001">
+    <failure message="expected: &lt;a&gt; but was: &lt;b&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: expected: <a> but was: <b>
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1199)
+	at com.example.OutcomesTest$Inner.failsInside(OutcomesTest.java:35)
+]]></failure>
+    <rerunFailure message="expected: &lt;a&gt; but was: &lt;b&gt;" type="org.opentest4j.AssertionFailedError">
+      <stackTrace><![CDATA[org.opentest4j.AssertionFailedError: expected: <a> but was: <b>
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1199)
+	at com.example.OutcomesTest$Inner.failsInside(OutcomesTest.java:35)
+]]></stackTrace>
+    </rerunFailure>
+  </testcase>
+</testsuite>

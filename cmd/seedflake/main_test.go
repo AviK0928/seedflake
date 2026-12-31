@@ -44,7 +44,6 @@ func TestRunWithoutTests(t *testing.T) {
 		{"unknown command", []string{"hunt"}, 2, "", `unknown command or flag "hunt"`},
 		{"bad flag value", []string{"run", empty, "--runs", "0"}, 2, "", "--runs must be at least 1"},
 		{"unknown project", []string{"run", empty}, 2, "", "no supported project found"},
-		{"language not supported yet", []string{"run", empty, "--lang", "java"}, 2, "", "java projects are not supported yet"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

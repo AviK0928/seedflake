@@ -18,6 +18,7 @@ import (
 
 	"github.com/AviK0928/seedflake/internal/adapter"
 	"github.com/AviK0928/seedflake/internal/adapter/golang"
+	"github.com/AviK0928/seedflake/internal/adapter/java"
 	"github.com/AviK0928/seedflake/internal/adapter/python"
 	"github.com/AviK0928/seedflake/internal/analyze"
 	"github.com/AviK0928/seedflake/internal/pool"
@@ -26,7 +27,7 @@ import (
 )
 
 // adapters lists the supported languages.
-var adapters = []adapter.Adapter{golang.Adapter{}, python.Adapter{}}
+var adapters = []adapter.Adapter{golang.Adapter{}, java.Adapter{}, python.Adapter{}}
 
 // Exit codes. Scripts and CI jobs depend on these values.
 const (

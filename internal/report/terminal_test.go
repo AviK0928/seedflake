@@ -115,7 +115,7 @@ func TestTerminalLimitsLongLists(t *testing.T) {
 func TestTerminalNamesCodeOutsideTests(t *testing.T) {
 	r := sampleReport()
 	r.Summary.Tests[0].ID = adapter.TestID{Suite: "shop"}
-	if got := terminal(r); !strings.Contains(got, "shop (outside any test)\n") {
+	if got := terminal(r); !strings.Contains(got, "shop (no single test to blame)\n") {
 		t.Errorf("output does not name the code outside any test:\n%s", got)
 	}
 }

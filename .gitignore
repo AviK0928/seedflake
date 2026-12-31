@@ -17,6 +17,9 @@ coverage.out
 __pycache__/
 .pytest_cache/
 
+# Java
+target/
+
 # Editors and macOS
 .vscode/
 .idea/

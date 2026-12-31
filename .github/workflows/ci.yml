@@ -29,6 +29,12 @@ jobs:
         run: |
           python3 -m pip install uv==0.13.1
           uv sync --locked --project examples/python-flaky
+      # Maven itself is already on GitHub's machines.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
       - name: Lint (gofmt and go vet)
         run: make lint
       - name: Test with the race detector

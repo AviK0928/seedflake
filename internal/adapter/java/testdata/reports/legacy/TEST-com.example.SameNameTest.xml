@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.example.SameNameTest" time="0.001" tests="1" errors="0" skipped="0" failures="1" flakes="0">
+  <properties>
+  </properties>
+  <testcase name="test" classname="com.example.SameNameTest" time="0.001">
+    <failure message="only in legacy" type="java.lang.AssertionError"><![CDATA[java.lang.AssertionError: only in legacy
+	at org.junit.Assert.fail(Assert.java:89)
+	at com.example.SameNameTest.test(SameNameTest.java:11)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+]]></failure>
+    <rerunFailure message="only in legacy" type="java.lang.AssertionError">
+      <stackTrace><![CDATA[java.lang.AssertionError: only in legacy
+	at org.junit.Assert.fail(Assert.java:89)
+	at com.example.SameNameTest.test(SameNameTest.java:11)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+]]></stackTrace>
+    </rerunFailure>
+  </testcase>
+</testsuite>

@@ -270,9 +270,8 @@ func (t *testLog) passedUnexpectedly() bool {
 // WriteLog writes what pytest printed, and where the tests were stuck if the run
 // was stopped at its time limit.
 func (Adapter) WriteLog(w io.Writer, run adapter.RunSpec, out adapter.ProcResult) error {
-	restore := strings.NewReplacer(run.Workspace, run.ProjectDir)
 	for _, path := range []string{out.StdoutPath, out.StderrPath} {
-		if err := copyLines(w, path, restore); err != nil {
+		if err := adapter.CopyLog(w, path, run); err != nil {
 			return fmt.Errorf("copy pytest output: %w", err)
 		}
 	}
@@ -282,33 +281,8 @@ func (Adapter) WriteLog(w io.Writer, run adapter.RunSpec, out adapter.ProcResult
 	if _, err := io.WriteString(w, "\n\n##### where each thread was when the run was stopped\n"); err != nil {
 		return err
 	}
-	if err := copyLines(w, filepath.Join(run.ScratchDir, stacksFile), restore); err != nil {
+	if err := adapter.CopyLog(w, filepath.Join(run.ScratchDir, stacksFile), run); err != nil {
 		return fmt.Errorf("copy pytest stacks: %w", err)
 	}
 	return nil
-}
-
-// copyLines copies the file at path, if it exists, to w.
-func copyLines(w io.Writer, path string, replacer *strings.Replacer) error {
-	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	reader := bufio.NewReader(f)
-	for {
-		line, readErr := reader.ReadString('\n')
-		if _, err := replacer.WriteString(w, line); err != nil {
-			return err
-		}
-		if errors.Is(readErr, io.EOF) {
-			return nil
-		}
-		if readErr != nil {
-			return readErr
-		}
-	}
 }

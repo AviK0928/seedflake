@@ -140,7 +140,7 @@ func interval(i analyze.Interval) string {
 
 // name returns how a test is shown.
 func name(t analyze.Test) string {
-	return t.ID.Suite + " " + cmp.Or(t.ID.Name, "(outside any test)")
+	return t.ID.Suite + " " + cmp.Or(t.ID.Name, "(no single test to blame)")
 }
 
 // shorten makes a message fit on one line.

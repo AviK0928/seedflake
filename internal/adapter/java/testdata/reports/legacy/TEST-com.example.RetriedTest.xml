@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.example.RetriedTest" time="0.0" tests="1" errors="0" skipped="0" failures="0" flakes="1">
+  <properties>
+  </properties>
+  <testcase name="passesTheSecondTime" classname="com.example.RetriedTest" time="0.0">
+    <flakyFailure message="attempt 1" type="java.lang.AssertionError">
+      <stackTrace><![CDATA[java.lang.AssertionError: attempt 1
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.assertTrue(Assert.java:42)
+	at com.example.RetriedTest.passesTheSecondTime(RetriedTest.java:15)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+]]></stackTrace>
+    </flakyFailure>
+  </testcase>
+</testsuite>

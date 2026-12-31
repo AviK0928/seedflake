@@ -11,7 +11,7 @@ results test by test. For each flaky test you get:
 - the failure messages, grouped
 - the exact command that repeats a failing run
 
-> **Status:** works for Go and Python (pytest) projects. Java is planned.
+> **Status:** works for Go, Python (pytest) and Java (Maven) projects. Gradle is next.
 
 ## Install
 
@@ -48,9 +48,9 @@ Flaky
 
 To try it on tests that are flaky on purpose, clone this repository and run
 `seedflake run examples/go-flaky --seed 100`. For the Python example, first run
-`uv sync --project examples/python-flaky`.
+`uv sync --project examples/python-flaky`. The Java one is `examples/java-maven-flaky`.
 
-If a folder holds both a Go and a Python project, say which one you mean with
+If a folder holds projects in several languages, say which one you mean with
 `--lang`.
 
 | Flag | Meaning | Default |
@@ -152,8 +152,36 @@ uses the Python in your project's `.venv` or `venv`. If there is none, it uses
   a failure with `strict=True`. Without it, the report has a note.
 - **Shared fixtures.** When the teardown of a class, module or session fixture
   fails, pytest blames the test that ran last. seedflake reports it for the file
-  that has the fixture, as "outside any test".
+  that has the fixture, with "no single test to blame".
 - **A file that does not load** makes the whole run a broken run.
+
+### Java
+
+You need Maven, and nothing has to be added to your project. seedflake uses your
+`mvnw` if there is one, and `mvn` otherwise. `--target` takes goals and options, such
+as `--target "verify -pl core"`, and the default is `test`.
+
+- **Order.** With JUnit 5.7 or newer, the test methods are shuffled, and from 5.8 the
+  classes too. Classes marked with `@TestMethodOrder` keep their own order.
+- **JUnit 4 and TestNG tests are not shuffled**, because they have no order that
+  follows a seed. The report says so when a project uses them.
+- **Retries are turned off.** If your `pom.xml` turns them on, a test that needed a
+  retry still counts as failed.
+- **All modules are tested**, also those that depend on a module with failing tests.
+- **A failing `@BeforeAll` or `@AfterAll`** is reported for the class, with "no single
+  test to blame".
+
+What a hanging test looks like:
+
+| The test | What you see |
+|---|---|
+| can be interrupted, for example in `sleep` or waiting for a queue or a latch | the test's name, "timed out". The other tests still run |
+| cannot be interrupted, for example an endless loop, a `synchronized` deadlock or a read from a socket | only the class's name. Maven writes its reports one class at a time, so the class's other results in that run are lost |
+| hangs before any class starts | a broken run |
+
+The first case works because seedflake gives each test half of `--timeout`. If your
+project sets its own `junit.jupiter.execution.timeout.default` in
+`junit-platform.properties`, that is used instead.
 
 ## Development
 
@@ -165,11 +193,11 @@ make dist     # writes the programs for a release to dist/
 ```
 
 The tests for Python need pytest. Run `uv sync --project examples/python-flaky`
-once, or they are skipped.
+once, or they are skipped. The tests for Java need Maven and Java 17 or newer.
 
 The parser tests read recordings of real output. To record them again, for example
-after upgrading Go or pytest, run the `record.sh` in
-`internal/adapter/golang/testdata` or `internal/adapter/python/testdata`.
+after upgrading Go, pytest or JUnit, run the `record.sh` in the adapter's
+`testdata` folder.
 
 ## License
 

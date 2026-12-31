@@ -24,7 +24,7 @@ not know.
 | `schema_version` | number | version of this structure |
 | `tool.name`, `tool.version` | string | the program that wrote the file |
 | `project.path` | string | absolute path of the tested project |
-| `project.language` | string | `go` or `python` |
+| `project.language` | string | `go`, `java` or `python` |
 | `project.target` | string | the `--target` value, or `""` for the whole suite |
 | `settings.runs` | number | how many runs were asked for |
 | `settings.workers` | number | how many runs happened at once |
@@ -50,8 +50,8 @@ that the runs do not affect each other.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `suite` | string | the Go package or Python file |
-| `name` | string | the test, with its subtest if it has one; `""` for a failure outside any test, such as in `TestMain` or the teardown of a shared pytest fixture |
+| `suite` | string | the Go package, Python file or Java class; in a Maven project with several modules, `module:class` |
+| `name` | string | the test, with its subtest if it has one; `""` when no single test can be blamed, such as for `TestMain`, `@BeforeAll` or the teardown of a shared pytest fixture |
 | `result` | string | `flaky`, `failing`, `stable` or `skipped` |
 | `passed`, `failed` | number | in how many runs it did so; skips count as neither |
 | `failure_rate` | number or null | `failed / (passed + failed)`; null if it never ran |
