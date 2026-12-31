@@ -1,0 +1,426 @@
+package golang
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/AviK0928/seedflake/internal/adapter"
+)
+
+// Messages for failures where Go itself gives no reason.
+const (
+	messageNoReason = "failed without a message"
+	messageCrashed  = "the test process exited during this test"
+	messageOutside  = "failed outside any test"
+)
+
+// event is one line of "go test -json" output. "go doc test2json" describes the
+// test events and "go help buildjson" the build events, which have ImportPath
+// instead of Package.
+type event struct {
+	Action      string
+	Package     string
+	Test        string
+	Elapsed     float64 // seconds
+	Output      string
+	OutputType  string
+	FailedBuild string
+	ImportPath  string
+}
+
+// Parse reads the events of one run and works out what happened to each test.
+func (Adapter) Parse(_ adapter.RunSpec, out adapter.ProcResult) (adapter.RunResult, error) {
+	stdout, err := os.Open(out.StdoutPath)
+	if err != nil {
+		return adapter.RunResult{}, fmt.Errorf("open go test output: %w", err)
+	}
+	defer stdout.Close()
+
+	events, err := readEvents(stdout)
+	if err != nil {
+		return adapter.RunResult{}, fmt.Errorf("read go test output: %w", err)
+	}
+	stderr, err := os.ReadFile(out.StderrPath)
+	if err != nil {
+		return adapter.RunResult{}, fmt.Errorf("read go test errors: %w", err)
+	}
+	return events.result(out, string(stderr)), nil
+}
+
+// eventLog collects the events of one run, grouped by package.
+type eventLog struct {
+	packages []*packageLog // in the order they first appeared
+	byPath   map[string]*packageLog
+
+	failedBuilds []string
+	buildOutput  strings.Builder // compiler errors, and any line that is not JSON
+}
+
+// packageLog is what we know about one package.
+type packageLog struct {
+	path     string
+	status   adapter.Status // empty until the package finishes
+	timedOut bool           // go test's own time limit stopped it
+	capture
+
+	tests  []*testLog // in the order they started
+	byName map[string]*testLog
+}
+
+// testLog is what we know about one test.
+type testLog struct {
+	name     string
+	status   adapter.Status // empty until the test finishes
+	paused   bool           // waiting inside t.Parallel
+	duration time.Duration
+	capture
+}
+
+// readEvents reads newline-separated events until the end of r.
+func readEvents(r io.Reader) (*eventLog, error) {
+	log := &eventLog{byPath: map[string]*packageLog{}}
+	// Not a bufio.Scanner: that fails on lines over 64 KB, and a test can print
+	// a line of any length.
+	reader := bufio.NewReader(r)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			var e event
+			if json.Unmarshal(line, &e) == nil {
+				log.add(e)
+			} else if err == nil {
+				log.buildOutput.Write(line)
+			}
+			// Otherwise it is a last line cut short because the run was killed.
+		}
+		if errors.Is(err, io.EOF) {
+			return log, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+// add records one event.
+func (l *eventLog) add(e event) {
+	if e.Package == "" {
+		// A build event. The later package event says which build failed.
+		l.buildOutput.WriteString(e.Output)
+		return
+	}
+	p := l.byPath[e.Package]
+	if p == nil {
+		p = &packageLog{path: e.Package, byName: map[string]*testLog{}}
+		l.byPath[e.Package] = p
+		l.packages = append(l.packages, p)
+	}
+	if e.Action == "output" && isTimeout(e.Output) {
+		p.timedOut = true
+	}
+	if e.Test == "" {
+		l.addPackageEvent(p, e)
+		return
+	}
+	p.addTestEvent(e)
+}
+
+func (l *eventLog) addPackageEvent(p *packageLog, e event) {
+	switch e.Action {
+	case "output":
+		p.write(e)
+	case "pass":
+		p.status = adapter.StatusPassed
+	case "skip":
+		p.status = adapter.StatusSkipped // no test files
+	case "fail":
+		p.status = adapter.StatusFailed
+		if e.FailedBuild != "" {
+			l.failedBuilds = append(l.failedBuilds, e.FailedBuild)
+		}
+	}
+}
+
+func (p *packageLog) addTestEvent(e event) {
+	t := p.byName[e.Test]
+	if t == nil {
+		t = &testLog{name: e.Test}
+		p.byName[e.Test] = t
+		p.tests = append(p.tests, t)
+	}
+	switch e.Action {
+	case "output":
+		t.write(e)
+	case "pause":
+		t.paused = true
+	case "cont":
+		t.paused = false
+	case "pass":
+		t.finish(adapter.StatusPassed, e)
+	case "skip":
+		t.finish(adapter.StatusSkipped, e)
+	case "fail":
+		t.finish(adapter.StatusFailed, e)
+	}
+}
+
+func (t *testLog) finish(status adapter.Status, e event) {
+	t.status = status
+	t.duration = time.Duration(e.Elapsed * float64(time.Second))
+	if status == adapter.StatusPassed {
+		t.capture = capture{} // free the output, nobody will read it
+	}
+}
+
+// result turns the events into a RunResult.
+func (l *eventLog) result(out adapter.ProcResult, stderr string) adapter.RunResult {
+	if len(l.failedBuilds) > 0 {
+		return adapter.RunResult{
+			Broken:       true,
+			BrokenReason: "build failed: " + strings.Join(l.failedBuilds, ", "),
+			BrokenOutput: l.buildOutput.String() + stderr,
+		}
+	}
+
+	var tests []adapter.TestResult
+	anyTest := false
+	for _, p := range l.packages {
+		for _, result := range p.results(out.TimedOut) {
+			tests = append(tests, result)
+			anyTest = anyTest || result.ID.Name != ""
+		}
+	}
+	if anyTest {
+		return adapter.RunResult{Tests: tests}
+	}
+
+	reason := "go test found no tests to run"
+	if out.ExitCode != 0 {
+		reason = "go test ended without any test results"
+	}
+	output := l.buildOutput.String()
+	for _, p := range l.packages {
+		output += p.output.String()
+	}
+	return adapter.RunResult{Broken: true, BrokenReason: reason, BrokenOutput: output + stderr}
+}
+
+// results returns one result for each test in the package, plus one for the
+// code outside any test. killed says that the whole run was stopped early.
+//
+// Go reports a failure at every level: when a subtest fails, its parent and its
+// package fail too. Counting all three would show one flaky test as three, so a
+// failure is reported only at the lowest level that explains it.
+func (p *packageLog) results(killed bool) []adapter.TestResult {
+	blamed := map[string]adapter.TestResult{}
+	explained := map[string]bool{} // tests with a failed subtest
+	waiting := map[string]bool{}   // tests with a subtest that is still running
+	for _, t := range p.tests {
+		if t.status == adapter.StatusFailed {
+			blamed[t.name] = p.testResult(t, adapter.StatusFailed, p.failureMessage(t))
+			markParents(explained, t.name)
+		}
+		if t.running() {
+			markParents(waiting, t.name)
+		}
+	}
+
+	// Tests still running when the process ended have no result, so decide who
+	// is to blame. Leave out tests that were only waiting for a subtest.
+	var running []*testLog
+	for _, t := range p.tests {
+		if t.running() && !waiting[t.name] {
+			running = append(running, t)
+		}
+	}
+	timedOut := p.timedOut || (killed && p.status == "")
+	switch {
+	case timedOut:
+		for _, t := range running {
+			blamed[t.name] = p.testResult(t, adapter.StatusFailed, adapter.MessageTimedOut)
+		}
+	case p.panicInFinishedTest():
+		// The test that panicked is already blamed. The others were bystanders.
+	case len(running) == 1 && p.status == adapter.StatusFailed:
+		t := running[0]
+		message := messageCrashed
+		if t.panicLine != "" {
+			message = t.panicLine
+		}
+		blamed[t.name] = p.testResult(t, adapter.StatusFailed, message)
+	}
+
+	var results []adapter.TestResult
+	for _, t := range p.tests {
+		if t.status == adapter.StatusFailed && explained[t.name] {
+			continue
+		}
+		if result, ok := blamed[t.name]; ok {
+			results = append(results, result)
+		} else if t.status != "" {
+			results = append(results, p.testResult(t, t.status, ""))
+		}
+	}
+
+	outside := adapter.TestResult{ID: adapter.TestID{Suite: p.path}}
+	switch {
+	case p.status == adapter.StatusPassed, p.status == adapter.StatusFailed && len(blamed) > 0:
+		outside.Status = adapter.StatusPassed
+	case p.status == adapter.StatusFailed:
+		outside.Status = adapter.StatusFailed
+		outside.Message = p.outsideMessage(running)
+		outside.Output = p.output.String()
+		for _, t := range running {
+			outside.Output += t.output.String()
+		}
+	default:
+		return results // no test files, or the run was killed first
+	}
+	return append(results, outside)
+}
+
+// running reports whether the test started and has no result. A test waiting in
+// t.Parallel is not running: it has not been given its turn yet.
+func (t *testLog) running() bool {
+	return t.status == "" && !t.paused
+}
+
+// markParents adds every test above name to set.
+func markParents(set map[string]bool, name string) {
+	for name = parent(name); name != ""; name = parent(name) {
+		set[name] = true
+	}
+}
+
+func (p *packageLog) testResult(t *testLog, status adapter.Status, message string) adapter.TestResult {
+	return adapter.TestResult{
+		ID:       adapter.TestID{Suite: p.path, Name: t.name},
+		Status:   status,
+		Duration: t.duration,
+		Message:  message,
+		Output:   t.output.String(),
+	}
+}
+
+// failureMessage returns the reason a finished test failed. When a subtest
+// panics, Go prints the panic under its parent, so look there too.
+func (p *packageLog) failureMessage(t *testLog) string {
+	if message := t.message(); message != "" {
+		return message
+	}
+	for name := parent(t.name); name != ""; name = parent(name) {
+		if ancestor := p.byName[name]; ancestor != nil && ancestor.panicLine != "" {
+			return ancestor.panicLine
+		}
+	}
+	return messageNoReason
+}
+
+// outsideMessage returns the reason the package failed when no single test can
+// be blamed. running holds the tests that were cut off.
+func (p *packageLog) outsideMessage(running []*testLog) string {
+	if p.timedOut {
+		return adapter.MessageTimedOut
+	}
+	if len(running) > 0 {
+		reason := "the test process exited"
+		for _, t := range running {
+			if t.panicLine != "" {
+				reason = t.panicLine
+			}
+		}
+		return fmt.Sprintf("%s (%d tests were running)", reason, len(running))
+	}
+	if message := p.message(); message != "" {
+		return message
+	}
+	return messageOutside
+}
+
+// panicInFinishedTest reports whether a test that has a result panicked, which
+// ends the whole process.
+func (p *packageLog) panicInFinishedTest() bool {
+	for _, t := range p.tests {
+		if t.status == adapter.StatusFailed && t.panicLine != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// parent returns the name of the test that contains a subtest, or "" for a
+// top-level test.
+func parent(name string) string {
+	i := strings.LastIndexByte(name, '/')
+	if i < 0 {
+		return ""
+	}
+	return name[:i]
+}
+
+// capture keeps a test's output and picks out the lines that say what went
+// wrong.
+type capture struct {
+	output    strings.Builder
+	errorLine string // first line printed by t.Error, t.Fatal and similar
+	panicLine string
+	firstLine string // first line of any other output
+}
+
+func (c *capture) write(e event) {
+	c.output.WriteString(e.Output)
+	line := strings.TrimSpace(e.Output)
+	if line == "" || e.OutputType == "frame" || isFrame(line) {
+		return
+	}
+	switch {
+	case e.OutputType == "error":
+		setOnce(&c.errorLine, line)
+	case strings.HasPrefix(e.Output, "panic: "):
+		line, _, _ = strings.Cut(line, " [recovered")
+		setOnce(&c.panicLine, line)
+	default:
+		setOnce(&c.firstLine, line)
+	}
+}
+
+// message returns the line that best explains a failure, or "" if there is no
+// output.
+func (c *capture) message() string {
+	for _, line := range []string{c.errorLine, c.panicLine, c.firstLine} {
+		if line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+func setOnce(field *string, value string) {
+	if *field == "" {
+		*field = value
+	}
+}
+
+// isFrame reports whether a line was printed by the testing package around the
+// test's own output. Older Go versions do not mark these lines in OutputType.
+func isFrame(line string) bool {
+	for _, prefix := range []string{"=== ", "--- ", "FAIL\t", "-test.shuffle ", "exit status "} {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return line == "PASS" || line == "FAIL"
+}
+
+// isTimeout reports whether a line announces that go test's own time limit
+// fired. The second form appears when the process does not react to the first.
+func isTimeout(line string) bool {
+	return strings.HasPrefix(line, "panic: test timed out after ") ||
+		strings.HasPrefix(line, "*** Test killed with ")
+}

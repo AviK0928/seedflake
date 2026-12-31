@@ -1,0 +1,33 @@
+{"Time":"2026-12-31T15:12:24.782881+05:30","Action":"start","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed"}
+{"Time":"2026-12-31T15:12:25.177721+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Output":"-test.shuffle 1\n"}
+{"Time":"2026-12-31T15:12:25.178009+05:30","Action":"run","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestPass"}
+{"Time":"2026-12-31T15:12:25.178021+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestPass","Output":"=== RUN   TestPass\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178052+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestPass","Output":"--- PASS: TestPass (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178063+05:30","Action":"pass","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestPass","Elapsed":0}
+{"Time":"2026-12-31T15:12:25.178078+05:30","Action":"run","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestFail"}
+{"Time":"2026-12-31T15:12:25.178086+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestFail","Output":"=== RUN   TestFail\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178094+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestFail","Output":"    mixed_test.go:9: a log line that is not the reason\n"}
+{"Time":"2026-12-31T15:12:25.178101+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestFail","Output":"    mixed_test.go:10: wrong total\n","OutputType":"error"}
+{"Time":"2026-12-31T15:12:25.178107+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestFail","Output":"--- FAIL: TestFail (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178112+05:30","Action":"fail","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestFail","Elapsed":0}
+{"Time":"2026-12-31T15:12:25.178117+05:30","Action":"run","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent"}
+{"Time":"2026-12-31T15:12:25.178123+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent","Output":"=== RUN   TestParent\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178128+05:30","Action":"run","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent/good"}
+{"Time":"2026-12-31T15:12:25.178133+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent/good","Output":"=== RUN   TestParent/good\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178139+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent/good","Output":"--- PASS: TestParent/good (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178145+05:30","Action":"pass","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent/good","Elapsed":0}
+{"Time":"2026-12-31T15:12:25.178152+05:30","Action":"run","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent/bad"}
+{"Time":"2026-12-31T15:12:25.178157+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent/bad","Output":"=== RUN   TestParent/bad\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178166+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent/bad","Output":"    mixed_test.go:19: bad subtest\n","OutputType":"error"}
+{"Time":"2026-12-31T15:12:25.178213+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent/bad","Output":"--- FAIL: TestParent/bad (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178218+05:30","Action":"fail","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent/bad","Elapsed":0}
+{"Time":"2026-12-31T15:12:25.178222+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent","Output":"--- FAIL: TestParent (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178233+05:30","Action":"fail","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestParent","Elapsed":0}
+{"Time":"2026-12-31T15:12:25.178238+05:30","Action":"run","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestSkip"}
+{"Time":"2026-12-31T15:12:25.178242+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestSkip","Output":"=== RUN   TestSkip\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178246+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestSkip","Output":"    mixed_test.go:14: not today\n"}
+{"Time":"2026-12-31T15:12:25.178251+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestSkip","Output":"--- SKIP: TestSkip (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.178256+05:30","Action":"skip","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Test":"TestSkip","Elapsed":0}
+{"Time":"2026-12-31T15:12:25.17826+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.179134+05:30","Action":"output","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Output":"FAIL\tgithub.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed\t0.396s\n","OutputType":"frame"}
+{"Time":"2026-12-31T15:12:25.179174+05:30","Action":"fail","Package":"github.com/AviK0928/seedflake/internal/adapter/golang/testdata/src/mixed","Elapsed":0.396}

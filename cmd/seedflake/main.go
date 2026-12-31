@@ -3,13 +3,26 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
+	"time"
+
+	"github.com/AviK0928/seedflake/internal/adapter"
+	"github.com/AviK0928/seedflake/internal/adapter/golang"
+	"github.com/AviK0928/seedflake/internal/analyze"
+	"github.com/AviK0928/seedflake/internal/pool"
+	"github.com/AviK0928/seedflake/internal/report"
 )
+
+// adapters lists the supported languages.
+var adapters = []adapter.Adapter{golang.Adapter{}}
 
 // Exit codes. Scripts and CI jobs depend on these values.
 const (
@@ -40,12 +53,15 @@ Flags:
   --lang NAME      auto, go, java or python (default auto)
   --runs N         how many times to run the suite (default 20)
   --workers N      how many runs happen at once (default 2)
+                   (not used yet: this version does one at a time)
   --timeout TIME   limit for one run of the suite, such as 90s or 5m (default 10m)
+                   (this version applies it to each Go package)
   --seed N         base seed; runs use N, N+1, N+2 and so on (default random)
   --target WHAT    Go packages, a pytest path, or a Maven or Gradle task
                    (default: the whole suite)
   --out DIR        folder for reports and failing-run logs
                    (default .seedflake inside the project)
+                   (not used yet: this version prints its results)
 
 Exit codes:
   0  no flaky tests found
@@ -55,19 +71,23 @@ Exit codes:
 `
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	// The first Ctrl-C stops the runs but still prints a report. Calling stop
+	// restores the normal behaviour, so a second Ctrl-C quits at once.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(ctx, stop)
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
 // run is the whole program apart from os.Exit, so tests can call it. args
 // excludes the program name. It returns the exit code.
-func run(args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, mainUsage)
 		return exitCannotRun
 	}
 	switch args[0] {
 	case "run":
-		return runCommand(args[1:], stdout, stderr)
+		return runCommand(ctx, args[1:], stdout, stderr)
 	case "--version", "-version":
 		fmt.Fprintln(stdout, "seedflake", version())
 		return exitClean
@@ -81,8 +101,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// runCommand handles "seedflake run".
-func runCommand(args []string, stdout, stderr io.Writer) int {
+// runCommand handles "seedflake run". The report goes to stdout. Progress and
+// errors go to stderr.
+func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	cfg, err := parseRunConfig(args, newRandomSeed)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprint(stdout, runUsage)
@@ -93,14 +114,69 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, `Run "seedflake run --help" for usage.`)
 		return exitCannotRun
 	}
+	chosen, err := chooseAdapter(cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "seedflake: %v\n", err)
+		return exitCannotRun
+	}
 
-	printSettings(stdout, cfg)
-	fmt.Fprintln(stdout, "\nNo tests were run: this version only checks its settings.")
-	return exitClean
+	printSettings(stdout, cfg, chosen.Name())
+	runs, err := pool.Run(ctx, pool.Options{
+		Adapter:    chosen,
+		ProjectDir: cfg.projectDir,
+		Target:     cfg.target,
+		Runs:       cfg.runs,
+		Seed:       cfg.seed,
+		Timeout:    cfg.timeout,
+		OnRun:      func(r adapter.Run) { printProgress(stderr, r, cfg.runs) },
+	})
+	interrupted := errors.Is(err, context.Canceled)
+	if err != nil && !interrupted {
+		fmt.Fprintf(stderr, "seedflake: %v\n", err)
+		return exitCannotRun
+	}
+	if interrupted {
+		fmt.Fprintf(stderr, "\nInterrupted after %d of %d runs.\n", len(runs), cfg.runs)
+		if len(runs) == 0 {
+			return exitCannotRun
+		}
+	}
+
+	fmt.Fprintln(stdout)
+	if runs[0].Result.Broken {
+		report.Broken(stdout, runs[0].Result)
+		return exitCannotRun
+	}
+	summary := analyze.Analyze(runs)
+	report.Table(stdout, summary)
+	return exitCode(summary, interrupted)
 }
 
-// printSettings writes the settings a run would use.
-func printSettings(w io.Writer, cfg config) {
+// chooseAdapter finds the adapter for the project, following --lang.
+func chooseAdapter(cfg config) (adapter.Adapter, error) {
+	if cfg.lang == langAuto {
+		return adapter.Detect(adapters, cfg.projectDir)
+	}
+	return adapter.Find(adapters, cfg.lang)
+}
+
+// exitCode turns the results into the program's exit code.
+func exitCode(s analyze.Summary, interrupted bool) int {
+	switch {
+	case s.Count(analyze.Flaky) > 0 || len(s.Broken) > 0:
+		return exitFlaky
+	case interrupted:
+		// Not all the runs happened, so this must not look like a clean result.
+		return exitCannotRun
+	case s.Count(analyze.Failing) > 0:
+		return exitFailing
+	default:
+		return exitClean
+	}
+}
+
+// printSettings writes the settings of this run, so that it can be repeated.
+func printSettings(w io.Writer, cfg config, language string) {
 	seed := fmt.Sprintf("%d", cfg.seed)
 	if cfg.runs > 1 {
 		seed = fmt.Sprintf("%d to %d, one per run", cfg.seed, cfg.lastSeed())
@@ -115,13 +191,31 @@ func printSettings(w io.Writer, cfg config) {
 
 	fmt.Fprintln(w, "Settings")
 	fmt.Fprintf(w, "  project   %s\n", cfg.projectDir)
-	fmt.Fprintf(w, "  language  %s\n", cfg.lang)
+	fmt.Fprintf(w, "  language  %s\n", language)
 	fmt.Fprintf(w, "  target    %s\n", target)
-	fmt.Fprintf(w, "  runs      %d\n", cfg.runs)
-	fmt.Fprintf(w, "  workers   %d\n", cfg.workers)
-	fmt.Fprintf(w, "  timeout   %s per run\n", cfg.timeout)
+	fmt.Fprintf(w, "  runs      %d, one at a time\n", cfg.runs)
 	fmt.Fprintf(w, "  seeds     %s\n", seed)
-	fmt.Fprintf(w, "  reports   %s\n", cfg.outDir)
+	fmt.Fprintf(w, "  timeout   %s per package\n", cfg.timeout)
+	fmt.Fprintln(w)
+}
+
+// printProgress writes one line about a finished run.
+func printProgress(w io.Writer, r adapter.Run, total int) {
+	outcome := "all passed"
+	failed := 0
+	for _, t := range r.Result.Tests {
+		if t.Status == adapter.StatusFailed {
+			failed++
+		}
+	}
+	if failed > 0 {
+		outcome = fmt.Sprintf("%d failed", failed)
+	}
+	if r.Result.Broken {
+		outcome = "broken"
+	}
+	fmt.Fprintf(w, "run %d/%d  seed %d  %s  (%s)\n",
+		r.Spec.Index+1, total, r.Spec.Seed, outcome, r.Duration.Round(10*time.Millisecond))
 }
 
 // version returns the version the Go toolchain recorded in the binary. It comes

@@ -120,9 +120,20 @@ type RunResult struct {
 	// Broken is false.
 	BrokenReason string
 
+	// BrokenOutput is the text that explains BrokenReason, ready to show to the
+	// user, such as the compiler's errors. It is empty when Broken is false.
+	BrokenOutput string
+
 	// Notes are messages the user should see in the report, such as "JUnit 4
 	// tests were not shuffled".
 	Notes []string
+}
+
+// Run is one finished run: what was asked for and what came of it.
+type Run struct {
+	Spec     RunSpec
+	Result   RunResult
+	Duration time.Duration
 }
 
 // TestID identifies a test across runs. It is comparable, so it can be used as
@@ -134,6 +145,10 @@ type TestID struct {
 	Suite string
 
 	// Name is the test's name within Suite, including any subtest or parameter.
+	//
+	// An empty Name stands for the code in Suite that runs outside any test,
+	// such as shared setup. It fails when the suite fails and no test can be
+	// blamed for it.
 	Name string
 }
 
