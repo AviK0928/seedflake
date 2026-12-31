@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Lets the release workflow run these same checks.
+  workflow_call:
 
 permissions:
   contents: read
@@ -43,3 +45,36 @@ jobs:
         run: make build
       - name: Check the binary starts
         run: ./bin/seedflake --version
+
+  action:
+    name: action ${{ matrix.version }}, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        # "source" tests the code in this commit. v0.2.0 tests the download. The
+        # action's default version cannot be used here, because a commit that
+        # prepares a release comes before the release exists.
+        version: [source, v0.2.0]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Run the action on tests that are flaky on purpose
+        id: seedflake
+        uses: ./
+        continue-on-error: true
+        with:
+          path: examples/go-flaky
+          seed: 100
+          version: ${{ matrix.version }}
+          artifact: action-${{ matrix.version }}-${{ matrix.os }}
+      - name: Check that it failed because it found them
+        env:
+          OUTCOME: ${{ steps.seedflake.outcome }}
+        run: |
+          test "$OUTCOME" = failure
+          jq -e '.exit_code == 1 and .counts.flaky == 2' examples/go-flaky/.seedflake/report.json
