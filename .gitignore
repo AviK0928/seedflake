@@ -1,6 +1,7 @@
 # Built binaries. The leading slash matters: a plain "seedflake" would also
 # ignore the cmd/seedflake source folder.
 /bin/
+/dist/
 /seedflake
 
 # Reports

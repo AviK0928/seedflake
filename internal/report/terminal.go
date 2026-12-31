@@ -1,118 +1,128 @@
-// Package report shows results to the user.
 package report
 
 import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode"
 
-	"github.com/AviK0928/seedflake/internal/adapter"
 	"github.com/AviK0928/seedflake/internal/analyze"
 )
 
 const (
-	maxMessageLength = 100 // characters of a failure message shown in the table
-	maxBrokenLines   = 40  // lines of output shown for a broken run
+	terminalTests    = 20 // tests listed in each section
+	terminalMessages = 3  // failure messages listed for each test
+	terminalLines    = 40 // lines of output shown when the first run is broken
 )
 
-// Settings are the settings of the runs that the report mentions.
-type Settings struct {
-	Workers int
-	Seed    int64 // the base seed
-}
-
-// Table writes the tests that need attention, flaky ones first, and then the
-// totals. Stable and skipped tests are only counted.
-func Table(w io.Writer, s analyze.Summary, settings Settings) {
-	attention := s.Count(analyze.Flaky) + s.Count(analyze.Failing)
-	if attention > 0 {
-		fmt.Fprintf(w, "%-8s %-8s %-11s %s\n", "RESULT", "FAILED", "SEED", "TEST")
+// Terminal writes the report for a person at a terminal.
+func Terminal(w io.Writer, r Report) {
+	fmt.Fprintf(w, "seedflake: %s\n", r.headline())
+	if r.neverWorked() {
+		terminalNeverWorked(w, r)
+		return
 	}
-	stable, skipped := 0, 0
-	for _, t := range s.Tests {
-		switch t.Verdict {
-		case analyze.Flaky, analyze.Failing:
-			failed := fmt.Sprintf("%d/%d", t.Failed, t.Ran())
-			fmt.Fprintf(w, "%-8s %-8s %-11d %s\n", t.Verdict, failed, t.FailingSeeds[0], testName(t.ID))
-			fmt.Fprintf(w, "%-8s %-8s %-11s   %s\n", "", "", "", shorten(t.Message))
-		case analyze.Stable:
-			if t.ID.Name != "" { // code outside any test is not a test
-				stable++
-			}
-		case analyze.Skipped:
-			skipped++
+	s := r.Summary
+	flaky, failing := s.With(analyze.Flaky), s.With(analyze.Failing)
+	fmt.Fprintf(w, "%d flaky, %d failing, %d stable, %d skipped\n",
+		len(flaky), len(failing), len(s.With(analyze.Stable)), len(s.With(analyze.Skipped)))
+
+	section(w, "Flaky", flaky, func(t analyze.Test) {
+		fmt.Fprintf(w, "  %s\n", name(t))
+		fmt.Fprintf(w, "    failed %d of %d runs: %s, 95%% interval %s\n",
+			t.Failed, t.Ran(), percent(t.FailureRate()), interval(t.Interval()))
+		terminalMessagesOf(w, t)
+		first := t.FailedRuns[0]
+		fmt.Fprintf(w, "    first failed in run %d, with seed %d\n", first.Index+1, first.Seed)
+		if log := r.logPath(first); log != "" {
+			fmt.Fprintf(w, "    log:    %s\n", log)
 		}
-	}
-	if attention > 0 {
-		fmt.Fprintln(w)
-	}
+		fmt.Fprintf(w, "    repeat: %s\n", r.repeatCommand(t))
+	})
+	section(w, "Failing every time", failing, func(t analyze.Test) {
+		fmt.Fprintf(w, "  %s\n", name(t))
+		terminalMessagesOf(w, t)
+	})
+	problems(w, r, "Broken runs, not counted above", s.Broken)
+	problems(w, r, "Runs stopped at the time limit, counted as far as they got", s.TimedOut)
 
-	fmt.Fprintf(w, "%s: %d flaky, %d failing, %d stable, %d skipped\n",
-		plural(s.Runs, "run"), s.Count(analyze.Flaky), s.Count(analyze.Failing), stable, skipped)
-	for _, b := range s.Broken {
-		fmt.Fprintf(w, "Run %d (seed %d) broke and was not counted: %s\n", b.Index+1, b.Seed, b.Reason)
-	}
-	for _, r := range s.TimedOut {
-		fmt.Fprintf(w, "Run %d (seed %d) was stopped at the time limit. Tests it had not reached were not counted.\n", r.Index+1, r.Seed)
+	if notes := r.stableNotes(); len(notes) > 0 {
+		fmt.Fprintln(w, "\nStable")
+		for _, note := range notes {
+			fmt.Fprintf(w, "  %s\n", note)
+		}
 	}
 	for _, note := range s.Notes {
-		fmt.Fprintf(w, "Note: %s\n", note)
+		fmt.Fprintf(w, "\nNote: %s\n", note)
 	}
-	if attention > 0 {
-		fmt.Fprintln(w, "\nSEED is the first seed that failed. To repeat that order, run the same command")
-		fmt.Fprintln(w, "with --seed SEED --runs 1.")
-	}
-	if s.Count(analyze.Flaky) > 0 && settings.Workers > 1 {
-		fmt.Fprintf(w, "\n%d runs shared this machine at a time. Tests that use the same port, database or\n", settings.Workers)
-		fmt.Fprintln(w, "file outside the project can fail only because of that. To confirm a flaky test,")
-		fmt.Fprintf(w, "run the same command with --workers 1 --seed %d.\n", settings.Seed)
+	if command := r.confirmCommand(); command != "" {
+		fmt.Fprintf(w, "\n%d runs shared this machine at a time. Tests that use the same port, database or\n", r.Workers)
+		fmt.Fprintln(w, "file outside the project can fail only because of that. To confirm, run one at a time:")
+		fmt.Fprintf(w, "  %s\n", command)
 	}
 }
 
-// Broken explains why the first run was unusable, with the last part of its
-// output.
-func Broken(w io.Writer, result adapter.RunResult) {
-	fmt.Fprintf(w, "The first run did not work, so nothing was repeated.\n%s\n\n", result.BrokenReason)
-	if output := strings.TrimSpace(result.BrokenOutput); output != "" {
-		lines := strings.Split(output, "\n")
-		if extra := len(lines) - maxBrokenLines; extra > 0 {
-			fmt.Fprintf(w, "(%s not shown)\n", plural(extra, "earlier line"))
-			lines = lines[extra:]
+// section writes a titled list of tests, or nothing if there are none.
+func section(w io.Writer, title string, tests []analyze.Test, write func(analyze.Test)) {
+	if len(tests) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n%s\n", title)
+	for i, t := range tests {
+		if i == terminalTests {
+			fmt.Fprintf(w, "\n  and %d more, listed in report.json\n", len(tests)-i)
+			return
 		}
-		fmt.Fprintf(w, "%s\n\n", strings.Join(lines, "\n"))
-	}
-	fmt.Fprint(w, `The tests ran in a temporary copy of the project, without .git, virtual
-environments, caches and build output. If they work when you run them yourself,
-they may need one of those, or a file outside the project folder, such as ../lib.
-If a parent folder is the real root of the project, run seedflake there instead.
-`)
-}
-
-func testName(id adapter.TestID) string {
-	if id.Name == "" {
-		return id.Suite + " (outside any test)"
-	}
-	return id.Suite + " " + id.Name
-}
-
-// shorten makes a message fit on one line of the table.
-func shorten(message string) string {
-	runes := []rune(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
+		if i > 0 {
+			fmt.Fprintln(w)
 		}
-		return r
-	}, message))
-	if len(runes) > maxMessageLength {
-		return string(runes[:maxMessageLength-3]) + "..."
+		write(t)
 	}
-	return string(runes)
 }
 
-func plural(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
+func terminalMessagesOf(w io.Writer, t analyze.Test) {
+	for i, group := range t.Messages {
+		if i == terminalMessages {
+			fmt.Fprintf(w, "    and %s\n", plural(len(t.Messages)-i, "other message"))
+			return
+		}
+		fmt.Fprintf(w, "    %4s  %s\n", fmt.Sprintf("%dx", group.Count), shorten(group.Text()))
 	}
-	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+func problems(w io.Writer, r Report, title string, runs []analyze.ProblemRun) {
+	if len(runs) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n%s\n", title)
+	for _, run := range runs {
+		fmt.Fprintf(w, "  run %d, seed %d: %s\n", run.Index+1, run.Seed, shorten(run.Reason))
+		if log := r.logPath(run.RunRef); log != "" {
+			fmt.Fprintf(w, "    log: %s\n", log)
+		}
+	}
+}
+
+// terminalNeverWorked explains why the first run was unusable.
+func terminalNeverWorked(w io.Writer, r Report) {
+	run := r.Summary.Broken[0]
+	fmt.Fprintf(w, "Nothing was repeated. The reason: %s\n", run.Reason)
+	// The first errors usually cause the later ones, so show the beginning.
+	if output, more := firstLines(r.BrokenOutput, terminalLines); output != "" {
+		fmt.Fprintf(w, "\n%s\n", output)
+		if more > 0 {
+			fmt.Fprintf(w, "(%s in the log)\n", plural(more, "more line"))
+		}
+	}
+	if log := r.logPath(run.RunRef); log != "" {
+		fmt.Fprintf(w, "\nlog: %s\n", log)
+	}
+	fmt.Fprintf(w, "\n%s\n", strings.Join(copyHint, "\n"))
+}
+
+// copyHint is shown when the first run was broken.
+var copyHint = []string{
+	"The tests ran in a temporary copy of the project, without .git, virtual",
+	"environments, caches and build output. If they work when you run them yourself,",
+	"they may need one of those, or a file outside the project folder, such as ../lib.",
+	"If a parent folder is the real root of the project, run seedflake there instead.",
 }

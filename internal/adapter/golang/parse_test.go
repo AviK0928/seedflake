@@ -154,6 +154,92 @@ func TestParseDropsExcessOutput(t *testing.T) {
 	}
 }
 
+func TestFailureMessages(t *testing.T) {
+	line := func(outputType, output string) event {
+		return event{Action: "output", Output: output, OutputType: outputType}
+	}
+	tests := []struct {
+		name  string
+		lines []event
+		want  string
+	}{
+		{"one line", []event{line("error", "    a_test.go:5: got 1, want 2\n")}, "a_test.go:5: got 1, want 2"},
+		{"several lines", []event{
+			line("error", "    a_test.go:5: got:\n"),
+			line("error-continue", "          1\n"),
+			line("error-continue", "        want:   2\n"),
+			line("error", "    a_test.go:6: another error\n"),
+			line("error-continue", "        with more\n"),
+		}, "a_test.go:5: got: 1 want: 2"},
+		{"testify", []event{ // recorded from assert.Equal
+			line("error", "    t_test.go:5: \n"),
+			line("error-continue", "        \tError Trace:\t/tmp/t/t_test.go:5\n"),
+			line("error-continue", "        \t            \t\t\t\t/tmp/t/helper.go:9\n"),
+			line("error-continue", "        \tError:      \tNot equal: \n"),
+			line("error-continue", "        \t            \texpected: \"a\"\n"),
+			line("error-continue", "        \t            \tactual  : \"b\"\n"),
+			line("error-continue", "        \t            \t\n"),
+			line("error-continue", "        \t            \tDiff:\n"),
+			line("error-continue", "        \t            \t--- Expected\n"),
+			line("error-continue", "        \tTest:       \tTestStr\n"),
+		}, `t_test.go:5: Not equal: expected: "a" actual : "b"`},
+		{"error before panic", []event{
+			line("", "panic: boom [recovered, repanicked]\n"),
+			line("error", "    a_test.go:5: bad\n"),
+		}, "a_test.go:5: bad"},
+		{"panic before other output", []event{
+			line("", "connecting\n"),
+			line("", "panic: boom [recovered, repanicked]\n"),
+		}, "panic: boom"},
+		{"only other output", []event{line("frame", "=== RUN   TestA\n"), line("", "connecting\n")}, "connecting"},
+		{"nothing", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var c capture
+			for _, e := range tt.lines {
+				c.write(e)
+			}
+			if got := c.message(); got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWriteLog(t *testing.T) {
+	stdout := writeFile(t, `{"Action":"start","Package":"a"}
+{"Action":"output","Package":"a","Output":"=== RUN   TestA\n"}
+{"Action":"output","Package":"b","Output":"open /tmp/w1/app/x.txt: failed\n"}
+{"Action":"output","Package":"b","Output":"more\n"}
+not JSON
+{"Action":"output","Package":"a","Output":"done\n"}
+{"Action":"outp`)
+	stderr := writeFile(t, "a warning\n")
+	run := adapter.RunSpec{Workspace: "/tmp/w1/app", ProjectDir: "/home/me/app"}
+
+	var got bytes.Buffer
+	if err := (Adapter{}).WriteLog(&got, run, adapter.ProcResult{StdoutPath: stdout, StderrPath: stderr}); err != nil {
+		t.Fatal(err)
+	}
+	want := `
+##### package a
+=== RUN   TestA
+
+##### package b
+open /home/me/app/x.txt: failed
+more
+not JSON
+
+##### package a
+done
+a warning
+`
+	if got.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got.String(), want)
+	}
+}
+
 func TestParseTruncatedRunIsBroken(t *testing.T) {
 	result := parseFile(t, "testdata/mixed.json", adapter.ProcResult{ExitCode: 1, Truncated: true})
 	if !result.Broken || !strings.Contains(result.BrokenReason, "too much output") {

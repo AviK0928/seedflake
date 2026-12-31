@@ -37,19 +37,40 @@ type Test struct {
 	Passed int
 	Failed int
 
-	// FailingSeeds are the seeds of the runs where the test failed, in run
-	// order. Message is the reason given in the first of those runs.
-	FailingSeeds []int64
-	Message      string
+	// FailedRuns are the runs where the test failed, in run order.
+	FailedRuns []RunRef
+
+	// Messages are the reasons for the failures, most common first.
+	Messages []MessageGroup
+
+	// FirstOutput is the full output of the first failure.
+	FirstOutput string
 }
 
 // Ran returns how many times the test ran.
 func (t Test) Ran() int { return t.Passed + t.Failed }
 
+// FailureRate returns the share of runs that failed, from 0 to 1.
+func (t Test) FailureRate() float64 {
+	if t.Ran() == 0 {
+		return 0
+	}
+	return float64(t.Failed) / float64(t.Ran())
+}
+
+// Interval returns the 95% Wilson interval for the test's real failure rate.
+func (t Test) Interval() Interval { return Wilson(t.Failed, t.Ran()) }
+
+// RunRef points to one run.
+type RunRef struct {
+	Index int
+	Seed  int64
+	Log   string // the run's log file, or "" if there is none
+}
+
 // ProblemRun is a run that did not go normally.
 type ProblemRun struct {
-	Index  int
-	Seed   int64
+	RunRef
 	Reason string
 }
 
@@ -73,16 +94,21 @@ type Summary struct {
 	Notes []string
 }
 
-// Count returns how many tests have the given verdict.
-func (s Summary) Count(v Verdict) int {
-	n := 0
+// With returns the tests that have the given verdict. A stable or skipped entry
+// for the code outside any test is left out, because it is not a test.
+func (s Summary) With(v Verdict) []Test {
+	var tests []Test
 	for _, t := range s.Tests {
-		if t.Verdict == v {
-			n++
+		problem := v == Flaky || v == Failing
+		if t.Verdict == v && (problem || t.ID.Name != "") {
+			tests = append(tests, t)
 		}
 	}
-	return n
+	return tests
 }
+
+// UsableRuns returns how many runs produced results.
+func (s Summary) UsableRuns() int { return s.Runs - len(s.Broken) }
 
 // Analyze compares the runs and classifies every test in them.
 func Analyze(runs []adapter.Run) Summary {
@@ -109,15 +135,13 @@ func (c *Counter) Add(run adapter.Run) {
 			c.summary.Notes = append(c.summary.Notes, note)
 		}
 	}
-	problem := ProblemRun{Index: run.Spec.Index, Seed: run.Spec.Seed}
+	ref := RunRef{Index: run.Spec.Index, Seed: run.Spec.Seed, Log: run.Log}
 	if run.Result.Broken {
-		problem.Reason = run.Result.BrokenReason
-		c.summary.Broken = append(c.summary.Broken, problem)
+		c.summary.Broken = append(c.summary.Broken, ProblemRun{ref, run.Result.BrokenReason})
 		return
 	}
 	if run.TimedOut {
-		problem.Reason = "timed out"
-		c.summary.TimedOut = append(c.summary.TimedOut, problem)
+		c.summary.TimedOut = append(c.summary.TimedOut, ProblemRun{ref, "stopped at the time limit"})
 	}
 	if c.tests == nil {
 		c.tests = map[adapter.TestID]*Test{}
@@ -128,7 +152,7 @@ func (c *Counter) Add(run adapter.Run) {
 			t = &Test{ID: result.ID}
 			c.tests[result.ID] = t
 		}
-		t.add(result, run.Spec.Seed)
+		t.add(result, ref)
 	}
 }
 
@@ -149,6 +173,8 @@ func (c *Counter) Summary() Summary {
 	for _, t := range c.tests {
 		test := *t
 		test.Verdict = classify(t.Passed, t.Failed)
+		test.Messages = slices.Clone(t.Messages)
+		sortMessages(test.Messages)
 		summary.Tests = append(summary.Tests, test)
 	}
 	slices.SortFunc(summary.Tests, compareTests)
@@ -156,16 +182,17 @@ func (c *Counter) Summary() Summary {
 }
 
 // add counts one result.
-func (t *Test) add(result adapter.TestResult, seed int64) {
+func (t *Test) add(result adapter.TestResult, run RunRef) {
 	switch result.Status {
 	case adapter.StatusPassed:
 		t.Passed++
 	case adapter.StatusFailed:
 		if t.Failed == 0 {
-			t.Message = result.Message
+			t.FirstOutput = result.Output
 		}
 		t.Failed++
-		t.FailingSeeds = append(t.FailingSeeds, seed)
+		t.FailedRuns = append(t.FailedRuns, run)
+		t.Messages = addMessage(t.Messages, result.Message)
 	}
 }
 

@@ -6,7 +6,11 @@
 // and changing nothing else.
 package adapter
 
-import "time"
+import (
+	"io"
+	"slices"
+	"time"
+)
 
 // Adapter knows how to run one language's test suite and read its results.
 //
@@ -38,6 +42,10 @@ type Adapter interface {
 	// RunResult.Broken. The error is only for problems in seedflake itself,
 	// such as an output file it cannot open.
 	Parse(run RunSpec, out ProcResult) (RunResult, error)
+
+	// WriteLog writes what the run printed to w, as plain text for a person to
+	// read.
+	WriteLog(w io.Writer, run RunSpec, out ProcResult) error
 }
 
 // RunSpec describes one run of the whole test suite.
@@ -139,6 +147,17 @@ type Run struct {
 	Result   RunResult
 	TimedOut bool // the whole run was stopped at its time limit
 	Duration time.Duration
+
+	// Log is the path of the run's log inside the report folder, or "" if no log
+	// was kept.
+	Log string
+}
+
+// Failed reports whether anything went wrong in the run.
+func (r Run) Failed() bool {
+	return r.Result.Broken || r.TimedOut || slices.ContainsFunc(r.Result.Tests, func(t TestResult) bool {
+		return t.Status == StatusFailed
+	})
 }
 
 // TestID identifies a test across runs. It is comparable, so it can be used as

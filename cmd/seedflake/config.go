@@ -43,6 +43,10 @@ type config struct {
 	seedRandom bool  // true when the user gave no --seed
 	target     string
 	outDir     string // absolute path of the report folder
+
+	// args are the arguments that the user gave, quoted for a shell, without
+	// the ones that repeatCommand sets.
+	args string
 }
 
 // newRunFlags declares the run command's flags, storing their values in cfg.
@@ -100,7 +104,45 @@ func parseRunConfig(args []string, randomSeed func() int64) (config, error) {
 	// More workers than runs would only create copies nobody uses. This is not
 	// an error because "--runs 1" must work with the default worker count.
 	cfg.workers = min(cfg.workers, cfg.runs)
+	cfg.args = keptArgs(paths, flags)
 	return cfg, nil
+}
+
+// keptArgs returns the arguments to use again when repeating a run.
+func keptArgs(paths []string, flags *flag.FlagSet) string {
+	args := []string{"run"}
+	for _, path := range paths {
+		args = append(args, shellQuote(path))
+	}
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "runs", "workers", "seed":
+		default:
+			args = append(args, "--"+f.Name, shellQuote(f.Value.String()))
+		}
+	})
+	return strings.Join(args, " ")
+}
+
+// repeatCommand returns the command that does the same with other settings.
+// program is how the user started seedflake.
+func (c config) repeatCommand(program string, workers, runs int, seed int64) string {
+	command := fmt.Sprintf("%s %s --seed %d --runs %d", shellQuote(program), c.args, seed, runs)
+	if runs > 1 {
+		command += fmt.Sprintf(" --workers %d", workers)
+	}
+	return command
+}
+
+// shellQuote returns text in a form that a shell reads as one word.
+func shellQuote(text string) string {
+	safe := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:=@%+,", r)
+	}
+	if text != "" && strings.IndexFunc(text, func(r rune) bool { return !safe(r) }) < 0 {
+		return text
+	}
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
 // parseInterleaved parses flags that may come before or after positional

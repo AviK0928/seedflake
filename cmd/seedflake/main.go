@@ -10,8 +10,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/AviK0928/seedflake/internal/adapter"
 	"github.com/AviK0928/seedflake/internal/adapter/golang"
@@ -59,7 +62,6 @@ Flags:
                    (default: the whole suite)
   --out DIR        folder for reports and failing-run logs
                    (default .seedflake inside the project)
-                   (not used yet: this version prints its results)
 
 Exit codes:
   0  no flaky tests found
@@ -75,19 +77,19 @@ func main() {
 		stop()
 		fmt.Fprintln(os.Stderr, "\nStopping. Press Ctrl-C again to quit without cleaning up.")
 	})
-	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(ctx, os.Args, os.Stdout, os.Stderr))
 }
 
-// run is the whole program apart from os.Exit, so tests can call it. args
-// excludes the program name. It returns the exit code.
+// run is the whole program apart from os.Exit, so tests can call it. args is
+// like os.Args: it starts with the program's own name. It returns the exit code.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
+	if len(args) < 2 {
 		fmt.Fprint(stderr, mainUsage)
 		return exitCannotRun
 	}
-	switch args[0] {
+	switch command := args[1]; command {
 	case "run":
-		return runCommand(ctx, args[1:], stdout, stderr)
+		return runCommand(ctx, args[0], args[2:], stdout, stderr)
 	case "--version", "-version":
 		fmt.Fprintln(stdout, "seedflake", version())
 		return exitClean
@@ -95,7 +97,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, mainUsage)
 		return exitClean
 	default:
-		fmt.Fprintf(stderr, "seedflake: unknown command or flag %q\n", args[0])
+		fmt.Fprintf(stderr, "seedflake: unknown command or flag %q\n", command)
 		fmt.Fprintln(stderr, `Run "seedflake --help" for usage.`)
 		return exitCannotRun
 	}
@@ -103,7 +105,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 // runCommand handles "seedflake run". The report goes to stdout. Progress and
 // errors go to stderr.
-func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func runCommand(ctx context.Context, program string, args []string, stdout, stderr io.Writer) int {
 	cfg, err := parseRunConfig(args, newRandomSeed)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprint(stdout, runUsage)
@@ -119,9 +121,15 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintf(stderr, "seedflake: %v\n", err)
 		return exitCannotRun
 	}
+	folder, err := report.OpenFolder(cfg.outDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "seedflake: %v\n", err)
+		return exitCannotRun
+	}
 
 	printSettings(stdout, cfg, chosen.Name())
-	runs, err := doRuns(ctx, cfg, chosen, stderr)
+	started := time.Now()
+	runs, err := doRuns(ctx, cfg, chosen, folder, stderr)
 	interrupted := errors.Is(err, context.Canceled)
 	if err != nil && !interrupted {
 		fmt.Fprintf(stderr, "seedflake: %v\n", err)
@@ -134,19 +142,40 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		}
 	}
 
-	fmt.Fprintln(stdout)
-	if runs[0].Result.Broken {
-		report.Broken(stdout, runs[0].Result)
-		return exitCannotRun
-	}
 	summary := analyze.Analyze(runs)
-	report.Table(stdout, summary, report.Settings{Workers: cfg.workers, Seed: cfg.seed})
-	return exitCode(summary, interrupted)
+	code := exitCode(summary, interrupted)
+	r := report.Report{
+		Version:      version(),
+		Project:      cfg.projectDir,
+		Language:     chosen.Name(),
+		Target:       cfg.target,
+		Runs:         cfg.runs,
+		Workers:      cfg.workers,
+		Seed:         cfg.seed,
+		Timeout:      cfg.timeout,
+		StartedAt:    started,
+		Duration:     time.Since(started),
+		Interrupted:  interrupted,
+		ExitCode:     code,
+		Summary:      summary,
+		BrokenOutput: runs[0].Result.BrokenOutput,
+		Folder:       shortPath(cfg.outDir),
+		Command: func(workers, runs int, seed int64) string {
+			return cfg.repeatCommand(program, workers, runs, seed)
+		},
+	}
+	report.Terminal(stdout, r)
+	if err := folder.Write(r); err != nil {
+		fmt.Fprintf(stderr, "seedflake: %v\n", err)
+	} else {
+		fmt.Fprintf(stdout, "\nReports and logs: %s\n", r.Folder)
+	}
+	return code
 }
 
 // doRuns copies the project, runs its tests and removes the copies, showing
 // progress on stderr. It can return finished runs together with an error.
-func doRuns(ctx context.Context, cfg config, chosen adapter.Adapter, stderr io.Writer) ([]adapter.Run, error) {
+func doRuns(ctx context.Context, cfg config, chosen adapter.Adapter, folder *report.Folder, stderr io.Writer) ([]adapter.Run, error) {
 	copies, err := workspace.Create(ctx, cfg.projectDir, cfg.workers, cfg.outDir)
 	if err != nil {
 		return nil, err
@@ -169,7 +198,21 @@ func doRuns(ctx context.Context, cfg config, chosen adapter.Adapter, stderr io.W
 		Seed:       cfg.seed,
 		Timeout:    cfg.timeout,
 		OnRun:      progress.Add,
+		SaveLog:    folder.SaveLog,
 	})
+}
+
+// shortPath returns path relative to the current folder if it is inside it.
+func shortPath(path string) string {
+	here, err := os.Getwd()
+	if err != nil {
+		return path
+	}
+	short, err := filepath.Rel(here, path)
+	if err != nil || short == ".." || strings.HasPrefix(short, "../") {
+		return path
+	}
+	return short
 }
 
 // chooseAdapter finds the adapter for the project, following --lang.
@@ -184,12 +227,14 @@ func chooseAdapter(cfg config) (adapter.Adapter, error) {
 func exitCode(s analyze.Summary, interrupted bool) int {
 	someTimedOut := len(s.TimedOut) > 0 && len(s.TimedOut) < s.Runs
 	switch {
-	case s.Count(analyze.Flaky) > 0 || len(s.Broken) > 0 || someTimedOut:
+	case s.UsableRuns() == 0:
+		return exitCannotRun
+	case len(s.With(analyze.Flaky)) > 0 || len(s.Broken) > 0 || someTimedOut:
 		return exitFlaky
 	case interrupted:
 		// Not all the runs happened, so this must not look like a clean result.
 		return exitCannotRun
-	case s.Count(analyze.Failing) > 0:
+	case len(s.With(analyze.Failing)) > 0:
 		return exitFailing
 	case len(s.TimedOut) > 0:
 		// Every run was cut short and no test is to blame: the limit is too low.

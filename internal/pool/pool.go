@@ -17,9 +17,11 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,6 +43,11 @@ type Options struct {
 	// OnRun is called after each run finishes, in the order they finish. Calls
 	// never overlap. It may be nil.
 	OnRun func(adapter.Run)
+
+	// SaveLog keeps the log of a run in which something failed. It gets a
+	// function that writes the log, and returns the log's path. Workers call it
+	// at the same time. It may be nil.
+	SaveLog func(run adapter.RunSpec, write func(io.Writer) error) (string, error)
 }
 
 // Run runs the suite opts.Runs times and returns the finished runs, sorted by
@@ -171,5 +178,31 @@ func runOnce(ctx context.Context, opts Options, dir string, index int) (adapter.
 	if run.Result, err = opts.Adapter.Parse(run.Spec, out); err != nil {
 		return run, fmt.Errorf("read results: %w", err)
 	}
+	restorePaths(&run)
+
+	if opts.SaveLog != nil && run.Failed() {
+		run.Log, err = opts.SaveLog(run.Spec, func(w io.Writer) error {
+			return opts.Adapter.WriteLog(w, run.Spec, out)
+		})
+		if err != nil {
+			// The results are still good, so only mention it.
+			run.Log = ""
+			run.Result.Notes = append(run.Result.Notes, fmt.Sprintf("some logs could not be saved: %v", err))
+		}
+	}
 	return run, nil
+}
+
+// restorePaths makes the texts in the results point to the user's own files and
+// not to the copy, which is about to be deleted. It also keeps two workers from
+// reporting the same failure with different paths.
+func restorePaths(run *adapter.Run) {
+	restore := func(text *string) {
+		*text = strings.ReplaceAll(*text, run.Spec.Workspace, run.Spec.ProjectDir)
+	}
+	restore(&run.Result.BrokenOutput)
+	for i := range run.Result.Tests {
+		restore(&run.Result.Tests[i].Message)
+		restore(&run.Result.Tests[i].Output)
+	}
 }

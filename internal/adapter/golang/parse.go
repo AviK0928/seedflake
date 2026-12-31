@@ -24,6 +24,9 @@ const (
 // build. The rest is dropped, so a noisy test cannot use up the memory.
 const maxText = 32 << 10
 
+// maxMessage is about how long a failure message made of several lines may get.
+const maxMessage = 200
+
 // event is one line of "go test -json" output. "go doc test2json" describes the
 // test events and "go help buildjson" the build events, which have ImportPath
 // instead of Package.
@@ -97,30 +100,78 @@ type testLog struct {
 	capture
 }
 
-// readEvents reads newline-separated events until the end of r.
+// readEvents reads events until the end of r and groups them.
 func readEvents(r io.Reader) (*eventLog, error) {
 	log := &eventLog{byPath: map[string]*packageLog{}}
+	err := scan(r, func(e event) error {
+		log.add(e)
+		return nil
+	})
+	return log, err
+}
+
+// scan calls handle for each line of go test's output, until the end of r or
+// until handle returns an error. A line that is not JSON becomes an event with
+// only its Output set.
+func scan(r io.Reader, handle func(event) error) error {
 	// Not a bufio.Scanner: that fails on lines over 64 KB, and a test can print
 	// a line of any length.
 	reader := bufio.NewReader(r)
 	for {
-		line, err := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			var e event
-			if json.Unmarshal(line, &e) == nil {
-				log.add(e)
-			} else if err == nil {
-				log.buildOutput.add(string(line))
+		line, readErr := reader.ReadBytes('\n')
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return readErr
+		}
+		var e event
+		if json.Unmarshal(line, &e) != nil {
+			e = event{Output: string(line)}
+			if readErr != nil {
+				return nil // a last line cut short because the run was killed
 			}
-			// Otherwise it is a last line cut short because the run was killed.
 		}
-		if errors.Is(err, io.EOF) {
-			return log, nil
+		if err := handle(e); err != nil {
+			return err
 		}
-		if err != nil {
-			return nil, err
+		if readErr != nil {
+			return nil
 		}
 	}
+}
+
+// WriteLog writes the text that the tests printed. Lines from packages that ran
+// at the same time are mixed, so a heading marks each change of package.
+func (Adapter) WriteLog(w io.Writer, run adapter.RunSpec, out adapter.ProcResult) error {
+	stdout, err := os.Open(out.StdoutPath)
+	if err != nil {
+		return fmt.Errorf("open go test output: %w", err)
+	}
+	defer stdout.Close()
+
+	current := ""
+	err = scan(stdout, func(e event) error {
+		if e.Output == "" {
+			return nil
+		}
+		if e.Package != "" && e.Package != current {
+			current = e.Package
+			if _, err := fmt.Fprintf(w, "\n##### package %s\n", current); err != nil {
+				return err
+			}
+		}
+		_, err := io.WriteString(w, strings.ReplaceAll(e.Output, run.Workspace, run.ProjectDir))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
+	stderr, err := os.Open(out.StderrPath)
+	if err != nil {
+		return fmt.Errorf("open go test errors: %w", err)
+	}
+	defer stderr.Close()
+	_, err = io.Copy(w, stderr)
+	return err
 }
 
 // add records one event.
@@ -390,25 +441,56 @@ func parent(name string) string {
 // wrong.
 type capture struct {
 	output    text
-	errorLine string // first line printed by t.Error, t.Fatal and similar
+	errorLine string // first message printed by t.Error, t.Fatal and similar
 	panicLine string
 	firstLine string // first line of any other output
+
+	inFirstError bool // the next error-continue line belongs to errorLine
+	inTrace      bool // it is part of testify's error trace
 }
 
 func (c *capture) write(e event) {
 	c.output.add(e.Output)
-	line := strings.TrimSpace(e.Output)
-	if line == "" || e.OutputType == "frame" || isFrame(line) {
+	line := strings.Join(strings.Fields(e.Output), " ")
+	if e.OutputType == "error-continue" {
+		c.continueError(line)
+		return
+	}
+	if line == "" || e.OutputType == "frame" || isFrame(e.Output) {
 		return
 	}
 	switch {
 	case e.OutputType == "error":
+		c.inFirstError = c.errorLine == ""
 		setOnce(&c.errorLine, line)
 	case strings.HasPrefix(e.Output, "panic: "):
 		line, _, _ = strings.Cut(line, " [recovered")
 		setOnce(&c.panicLine, line)
 	default:
 		setOnce(&c.firstLine, line)
+	}
+}
+
+// continueError adds a further line of the first error to errorLine, so that a
+// message of several lines still fits on one.
+//
+// The testify library, which many projects use, prints a block of labelled
+// lines after an empty first line. Only its Error part is useful here.
+func (c *capture) continueError(line string) {
+	if !c.inFirstError || line == "" {
+		return
+	}
+	switch {
+	case strings.HasPrefix(line, "Error Trace:"):
+		c.inTrace = true
+	case strings.HasPrefix(line, "Error: "):
+		c.inTrace = false
+		line = strings.TrimPrefix(line, "Error: ")
+	case strings.HasPrefix(line, "Test: "), line == "Diff:", len(c.errorLine) > maxMessage:
+		c.inFirstError = false
+	}
+	if c.inFirstError && !c.inTrace {
+		c.errorLine += " " + line
 	}
 }
 
@@ -454,6 +536,7 @@ func setOnce(field *string, value string) {
 // isFrame reports whether a line was printed by the testing package around the
 // test's own output. Older Go versions do not mark these lines in OutputType.
 func isFrame(line string) bool {
+	line = strings.TrimSpace(line)
 	for _, prefix := range []string{"=== ", "--- ", "FAIL\t", "-test.shuffle ", "exit status "} {
 		if strings.HasPrefix(line, prefix) {
 			return true

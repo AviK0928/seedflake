@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,7 +44,7 @@ func (script) Parse(_ adapter.RunSpec, out adapter.ProcResult) (adapter.RunResul
 	if strings.Contains(string(stdout), "unreadable") {
 		return adapter.RunResult{}, errors.New("cannot read this")
 	}
-	result := adapter.RunResult{Broken: out.ExitCode != 0}
+	result := adapter.RunResult{Broken: out.ExitCode != 0, BrokenOutput: string(stdout)}
 	for _, word := range strings.Fields(string(stdout)) {
 		result.Tests = append(result.Tests, adapter.TestResult{
 			ID:     adapter.TestID{Name: word},
@@ -50,6 +52,15 @@ func (script) Parse(_ adapter.RunSpec, out adapter.ProcResult) (adapter.RunResul
 		})
 	}
 	return result, nil
+}
+
+func (script) WriteLog(w io.Writer, _ adapter.RunSpec, out adapter.ProcResult) error {
+	stdout, err := os.ReadFile(out.StdoutPath)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(stdout)
+	return err
 }
 
 // newOptions copies an empty project for the given number of workers.
@@ -153,6 +164,41 @@ func TestRunContinuesWhenALaterRunGoesWrong(t *testing.T) {
 	}
 	if got, want := runs[3].Result.BrokenReason, "read results: cannot read this"; got != want {
 		t.Errorf("BrokenReason = %q, want %q", got, want)
+	}
+}
+
+func TestRunSavesLogsOfFailedRunsOnly(t *testing.T) {
+	opts := newOptions(t, `pwd; [ $RUN != 2 ] && [ $RUN != 4 ]`, 2, 6)
+	var mu sync.Mutex // SaveLog is called by several workers
+	logs := map[int]string{}
+	opts.SaveLog = func(run adapter.RunSpec, write func(io.Writer) error) (string, error) {
+		if run.Index == 4 {
+			return "", errors.New("disk full")
+		}
+		var b strings.Builder
+		err := write(&b)
+		mu.Lock()
+		defer mu.Unlock()
+		logs[run.Index] = b.String()
+		return "the log", err
+	}
+
+	runs, err := Run(t.Context(), opts)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(logs) != 1 || !strings.Contains(logs[2], filepath.Base(opts.ProjectDir)) {
+		t.Errorf("saved logs %v, want only the one of run 2", logs)
+	}
+	if runs[2].Log != "the log" || runs[3].Log != "" || runs[4].Log != "" {
+		t.Errorf("Log of runs 2, 3, 4 = %q, %q, %q", runs[2].Log, runs[3].Log, runs[4].Log)
+	}
+	if notes := runs[4].Result.Notes; len(notes) != 1 || !strings.Contains(notes[0], "disk full") {
+		t.Errorf("Notes = %q, want one about the full disk", notes)
+	}
+	// Texts must name the user's folder and not the temporary copy.
+	if got, want := runs[2].Result.BrokenOutput, opts.ProjectDir+"\n"; got != want {
+		t.Errorf("BrokenOutput = %q, want %q", got, want)
 	}
 }
 

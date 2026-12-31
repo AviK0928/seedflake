@@ -33,6 +33,7 @@ func TestParseRunConfigDefaults(t *testing.T) {
 		seed:       testSeed,
 		seedRandom: true,
 		outDir:     filepath.Join(dir, ".seedflake"),
+		args:       "run " + shellQuote(dir),
 	}
 	if got != want {
 		t.Errorf("got  %+v\nwant %+v", got, want)
@@ -51,6 +52,7 @@ func TestParseRunConfigAllFlags(t *testing.T) {
 		seed:       7,
 		target:     "./internal/...",
 		outDir:     out,
+		args:       "run " + shellQuote(dir) + " --lang go --out " + shellQuote(out) + " --target ./internal/... --timeout 1m30s",
 	}
 
 	flagArgs := []string{
@@ -193,6 +195,53 @@ func TestParseRunConfigErrors(t *testing.T) {
 				t.Errorf("error = %q, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestRepeatCommand(t *testing.T) {
+	project := filepath.Join(t.TempDir(), "my app")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Dir(project))
+
+	tests := []struct {
+		name string
+		args []string
+		runs int
+		want string
+	}{
+		{"one run", []string{"--runs", "50", "--workers", "4", "--seed", "7"}, 1,
+			"./bin/seedflake run --seed 107 --runs 1"},
+		{"several runs", nil, 20,
+			"./bin/seedflake run --seed 107 --runs 20 --workers 1"},
+		{"path and flags are kept", []string{"my app", "--target", "./a ./b", "--timeout", "90s"}, 1,
+			"./bin/seedflake run 'my app' --target './a ./b' --timeout 1m30s --seed 107 --runs 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := parseRunConfig(tt.args, fixedSeed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.repeatCommand("./bin/seedflake", 1, tt.runs, 107); got != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	for text, want := range map[string]string{
+		"./app":      "./app",
+		"":           "''",
+		"my app":     "'my app'",
+		"it's":       `'it'\''s'`,
+		"$(rm x);`y": "'$(rm x);`y'",
+	} {
+		if got := shellQuote(text); got != want {
+			t.Errorf("shellQuote(%q) = %s, want %s", text, got, want)
+		}
 	}
 }
 
