@@ -15,14 +15,22 @@ results test by test. For each flaky test you get:
 
 ## Install
 
-Needs Go, and runs on macOS and Linux.
+seedflake runs on macOS and Linux. Without Go, this downloads the newest release into
+the current folder:
+
+```
+os=$(uname -s | tr A-Z a-z)
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSL "https://github.com/AviK0928/seedflake/releases/latest/download/seedflake_${os}_$arch.tar.gz" | tar -xz seedflake
+```
+
+With Go:
 
 ```
 go install github.com/AviK0928/seedflake/cmd/seedflake@latest
 ```
 
-There are also ready-made programs on the
-[releases page](https://github.com/AviK0928/seedflake/releases).
+The [releases page](https://github.com/AviK0928/seedflake/releases) has checksums.
 
 ## Use
 
@@ -85,14 +93,19 @@ The folder contains its own `.gitignore`, so none of this is committed by
 accident. Each use replaces the reports and logs of the one before. That includes
 repeating a single run, so add `--out` with another folder to keep both.
 
-In GitHub Actions:
+## GitHub Actions
+
+After the steps that install your language and packages, add:
 
 ```yaml
-- run: go install github.com/AviK0928/seedflake/cmd/seedflake@latest
-- run: seedflake run
-- if: always()
-  run: cat .seedflake/report.md >> "$GITHUB_STEP_SUMMARY"
+- uses: AviK0928/seedflake@v0.3.0
+  with:
+    runs: 20
 ```
+
+The report appears on the summary page of the run, and the step fails if it finds flaky
+tests. [docs/ci.md](docs/ci.md) has complete nightly workflows for Go, Python and Java,
+advice on `runs` and `workers`, and what it costs in a private repository.
 
 ## What the numbers mean
 
@@ -204,6 +217,15 @@ and Java 17 or newer.
 The parser tests read recordings of real output. To record them again, for example
 after upgrading Go, pytest, JUnit or Gradle, run the `record.sh` in the adapter's
 `testdata` folder, and `record-gradle.sh` for Gradle.
+
+### Releasing
+
+1. Set the default of `version` in `action.yml`, and the version in the examples in
+   `README.md` and `docs/nightly/`. Push, and wait for CI.
+2. Push a tag. Its message becomes the release notes:
+   `git tag -a v0.3.0 -m "..." && git push origin v0.3.0`
+
+The release workflow does the rest. A tag such as `v0.3.0-rc.1` makes a pre-release.
 
 ## License
 

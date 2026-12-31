@@ -1,0 +1,84 @@
+name: Release
+
+# Pushing a tag such as v0.3.0 publishes a release. A tag with a dash, such as
+# v0.3.0-rc.1, publishes a pre-release, which is a safe way to try this workflow.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that action.yml downloads this version
+        run: |
+          version=${GITHUB_REF_NAME%%-*}
+          if ! grep -qx "    default: $version" action.yml; then
+            echo "::error file=action.yml::The default of the version input must be $version."
+            exit 1
+          fi
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # Go can build for all four systems on one machine, but not run the results there.
+  try:
+    name: try ${{ matrix.target }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        include:
+          - { target: linux_amd64, os: ubuntu-latest }
+          - { target: linux_arm64, os: ubuntu-24.04-arm }
+          - { target: darwin_arm64, os: macos-latest }
+          - { target: darwin_amd64, os: macos-15-intel }
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+      - name: Check the checksums and the version
+        run: |
+          shasum -a 256 -c checksums.txt
+          tar -xzf seedflake_${{ matrix.target }}.tar.gz
+          ./seedflake --version
+          test "$(./seedflake --version)" = "seedflake $GITHUB_REF_NAME"
+
+  publish:
+    needs: [ci, try]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only this job can change the repository.
+    permissions:
+      contents: write
+    steps:
+      # The release notes are the message of the tag.
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          options=(--verify-tag --title "$GITHUB_REF_NAME" --notes-from-tag)
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/checksums.txt "${options[@]}"

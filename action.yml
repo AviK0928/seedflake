@@ -1,0 +1,93 @@
+name: seedflake
+description: Find flaky tests in Go, Java and Python projects by running the suite many times in shuffled order.
+author: Aviraj Khanchi
+branding:
+  icon: shuffle
+  color: orange
+
+# An empty input is not passed on, so seedflake's own default applies. That keeps
+# each default in one place.
+inputs:
+  path:
+    description: Folder of the project to test, from the root of the repository.
+    default: "."
+  lang:
+    description: "auto, go, java or python (default: auto)."
+  runs:
+    description: "How many times to run the suite (default: 20)."
+  workers:
+    description: "How many runs happen at once (default: 2)."
+  timeout:
+    description: "Limit for one run of the suite, such as 90s or 5m (default: 10m)."
+  seed:
+    description: "Base seed (default: random, shown in the report)."
+  target:
+    description: "Go packages, a pytest path, or a Maven or Gradle task (default: the whole suite)."
+  artifact:
+    description: Name for the uploaded report and logs. Must be unique in a workflow run. Empty means no upload.
+    default: seedflake-report
+  version:
+    description: seedflake release to download, or "source" to build the action's own copy of the code with Go.
+    # The release workflow checks that this matches the tag.
+    default: v0.3.0
+
+runs:
+  using: composite
+  steps:
+    - name: Install seedflake
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/install.sh"
+
+    # The inputs arrive as environment variables. Writing ${{ inputs.target }} inside
+    # the script would let a value with quotes or $( ) run as code.
+    - name: Run seedflake
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_LANG: ${{ inputs.lang }}
+        INPUT_RUNS: ${{ inputs.runs }}
+        INPUT_WORKERS: ${{ inputs.workers }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        INPUT_SEED: ${{ inputs.seed }}
+        INPUT_TARGET: ${{ inputs.target }}
+      run: |
+        args=(run)
+        add() { if [ -n "$2" ]; then args+=("$1" "$2"); fi; }
+        if [ "$INPUT_PATH" != . ]; then args+=("$INPUT_PATH"); fi
+        add --lang "$INPUT_LANG"
+        add --runs "$INPUT_RUNS"
+        add --workers "$INPUT_WORKERS"
+        add --timeout "$INPUT_TIMEOUT"
+        add --seed "$INPUT_SEED"
+        add --target "$INPUT_TARGET"
+        # exec replaces the shell with seedflake. GitHub signals only this one process
+        # when a job is cancelled, and seedflake then reports the runs it has finished.
+        exec seedflake "${args[@]}"
+
+    # always() because the step above fails when it finds flaky tests.
+    - name: Show the report in the job summary
+      if: always()
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+      run: |
+        report="$INPUT_PATH/.seedflake/report.md"
+        if [ -f "$report" ]; then
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "seedflake wrote no report. The log of this job says why." >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Upload the report and logs
+      if: always() && inputs.artifact != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ inputs.path }}/.seedflake
+        # Without this, a folder whose name starts with a dot is left out.
+        include-hidden-files: true
+        if-no-files-found: ignore
+        # Private repositories have little free storage, and the default is 90 days.
+        retention-days: 14
